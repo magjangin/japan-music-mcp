@@ -1,57 +1,69 @@
-# Japan Vocal BGM MCP (japan-vocal-bgm-mcp)
+# 🌸 Japan Music MCP (`japan-music-mcp`)
 
-일본의 로열티 프리 / 무료 음원 사이트 중 **보컬(Vocal)이 들어간 BGM 및 노래, 하츠네 미쿠(初音ミク) 등 보컬로이드 트랙, 오프보컬 반주**를 검색하고 라이선스 조건을 정밀 분석해 주는 **Model Context Protocol (MCP) 서버**입니다.
+[![License: MIT](https://img.shields.io/badge/License-MIT-pink.svg)](https://opensource.org/licenses/MIT)
+[![Node.js](https://img.shields.io/badge/Node.js-v18%2B-green.svg)](https://nodejs.org/)
+[![MCP](https://img.shields.io/badge/Model%20Context%20Protocol-SDK%201.25%2B-blue.svg)](https://modelcontextprotocol.io/)
 
-Claude, Antigravity, Cursor 등 MCP를 지원하는 모든 AI 에이전트 환경에서 자연어로 일본 보컬 음원을 탐색하고 라이선스 적합성을 즉시 확인할 수 있습니다.
+일본의 대표적인 로열티 프리 / 무료 음원 사이트 중 **보컬(Vocal)이 들어간 BGM 및 노래, 하츠네 미쿠(初音ミク) 등 보컬로이드 트랙, 오프보컬 반주**를 실시간으로 검색하고 **상업적 이용 및 유튜브 수익화 라이선스 조건**을 정밀 분석해 주는 AI 에이전트용 **Model Context Protocol (MCP) 서버**입니다.
 
----
-
-## 🎯 주요 기능 및 제공 툴 (Tools)
-
-### 1. `search_vocal_bgm_sites`
-* 키워드를 기반으로 **Piapro(크립톤 공식 하츠네 미쿠 음원)**, **DOVA-SYNDROME / OpenTracks(보컬 BGM)**, **魔王魂(가요/애니송 보컬)**, **Audiostock**, **BOOTH** 등에서 보컬 트랙과 사이트를 실시간 검색합니다.
-* 예시 쿼리:
-  * `"フリーBGM 初音ミク"` (미쿠 보컬로이드 음원 탐색)
-  * `"audiostock ボーカル"` (상업용 고품질 보컬 트랙)
-  * `"フリーBGM 歌入り サイバーパンク"` (사이버펑크풍 보컬 BGM)
-  * `"和風 歌 BGM"` (일본풍 민속 보컬/코러스 BGM)
-
-### 2. `inspect_bgm_site`
-* 특정 음원 상세 페이지나 사이트 URL을 직접 방문하여 다음 정보를 정밀 스크래핑 및 분석합니다:
-  * **보컬 유무**: 인간 보컬, 보컬로이드, 합창/코러스, 오프보컬 단서 감지
-  * **상업적 이용 가능 여부**: 유튜브 수익화 허용, 비영리 한정, 유료 라이선스 조건 등
-  * **크레딧 표기 의무**: 필수(必須), 임의(任意), 불필요(不要)
-  * **오디오 링크**: 페이지 내 샘플/다운로드 오디오 링크 추출
-
-### 3. `get_vocal_bgm_catalog`
-* 검증된 일본의 9대 보컬 프리 BGM 사이트 메타데이터와 라이선스 규약 가이드를 한 번에 조회합니다.
-* 필터 옵션: `all`(전체), `free_commercial`(상업 무료), `vocaloid`(하츠네 미쿠/보컬로이드), `paid_commercial`(Audiostock 등 유료 보장)
+Yahoo! Japan 실시간 웹 크롤러를 내장하여, 대형 포털뿐만 아니라 **D-Elf, こんとどぅふぇ, Tomozo, Youfulca 등 숨겨진 일본 인디/개인 작곡가들의 프리 BGM 사이트까지 하나도 놓치지 않고 발굴**합니다.
 
 ---
 
-## 🚀 빠른 시작 (설치 및 빌드)
+## ✨ 핵심 기능
 
+* 🔍 **Yahoo! Japan 실시간 검색 엔진 연동**: 글로벌 봇 차단 없이 일본 로컬 웹 전체를 샅샅이 검색하여 최신 인디 보컬로이드/프리 BGM 사이트 실시간 수집.
+* 🎤 **보컬로이드 & 보컬 트랙 특화**: 인간 보컬 완곡, 하츠네 미쿠/보컬로이드 곡, 코러스/합창, 영상 제작용 **오프보컬(Off Vocal / Inst)** 제공 여부 자동 판별.
+* ⚖️ **정밀 라이선스 인스펙터 (`inspect_bgm_site`)**: 특정 음원 상세 페이지의 본문과 약관을 크롤링하여 **유튜브 수익화 가능 여부(商用利用OK)**, **크레딧 표기 의무(クレジット表記)**, **PCL(피아프로 캐릭터 라이선스) 준수 요건**을 자동 분석.
+* 📚 **일본 12대 정예 BGM 사이트 카탈로그 내장**: DOVA-SYNDROME, Piapro, Audiostock, D-Elf, こんとどぅふぇ, 魔王魂 등의 다이렉트 검색 프리셋과 라이선스 가이드 제공.
+
+---
+
+## 🛠️ 제공 도구 (Tools)
+
+| Tool | Parameters | 설명 |
+| :--- | :--- | :--- |
+| `search_vocal_bgm_sites` | `query` (string)<br>`maxResults` (number, 기본: 6) | Yahoo! Japan 실시간 검색 + Piapro/DOVA 타깃 크롤링으로 보컬/보컬로이드 프리 BGM 사이트 및 트랙 검색 |
+| `inspect_bgm_site` | `url` (string, URL) | 특정 BGM 사이트나 음원 페이지를 직접 방문하여 보컬 유무, 상업적 이용 가능 여부, 크레딧 조건, 오디오 링크 정밀 분석 |
+| `get_vocal_bgm_catalog` | `filter` ("all" \| "free_commercial" \| "vocaloid" \| "paid_commercial") | DOVA-SYNDROME, D-Elf, ConteDeFees, Audiostock, Piapro 등 검증된 12대 BGM 사이트 목록 및 라이선스 가이드 조회 |
+
+---
+
+## 💡 지원하는 주요 사이트
+
+* **D-Elf (`d-elf.com`)**: 트랜스, EDM, 락 스타일 하츠네 미쿠/IA 보컬로이드 프리 BGM의 전통 강자 (상업 무료)
+* **こんとどぅふぇ (`conte-de-fees.com`)**: 동화풍, 메르헨, 아기자기한 감성의 보컬로이드 & 보컬 프리 BGM (상업 무료)
+* **ともぞー保管庫 (`tomozo-music.net`)**: 밝은 팝, 록 스타일 하츠네 미쿠 mp3 BGM 및 반주 (상업 무료)
+* **DOVA-SYNDROME / OpenTracks (`dova-s.jp`)**: 일본 최대 프리 BGM 포털, 유튜브 수익화 기본 무료, '歌もの素材' 카테고리
+* **ピアプロ (`piapro.jp`)**: 크립톤 공식 하츠네 미쿠/보컬로이드 보컬 및 오프보컬 플랫폼
+* **Audiostock (`audiostock.jp`)**: 저작권 침해 100% 안전 보장 상업용 로열티 프리 보컬 BGM
+* **魔王魂 (`maou.audio`)**: 퀄리티 높은 오리지널 가요/록/애니송 스타일 무료 보컬곡 다수 수록
+* **ユーフルカ (`youfulca.com`)**: RPG 및 배틀에 최적화된 보컬로이드/메탈/오케스트라 BGM
+* **PeriTune (`peritune.com`)**: 일본풍(和風), 판타지 민속 보컬 및 에스닉 코러스 BGM
+* **MusMus (`musmus.main.jp`)**: 감성 어쿠스틱/재즈 보컬 찹 및 코러스
+* **おとのおと (`oto-note.net`)**: 테크노, 일렉트로니카 보컬로이드 프리 BGM
+* **BOOTH (`booth.pm`)**: 인디 동인 작곡가들의 0원 무료 배포 보컬로이드 싱글/앨범
+
+---
+
+## 🚀 빠른 시작
+
+### 1. 클론 및 빌드
 ```bash
-# 1. 저장소 클론 및 디렉터리 이동
-cd H:/source/repos/japan-vocal-bgm-mcp
-
-# 2. 의존성 설치 및 빌드
+git clone https://github.com/magjangin/japan-music-mcp.git
+cd japan-music-mcp
 npm install
 npm run build
 ```
 
----
+### 2. Antigravity / Claude Code / Claude Desktop 연동
 
-## ⚙️ AI 에이전트 연동 가이드
-
-### 1. Antigravity / Claude Code / Claude Desktop 설정
-
-설정 파일(`mcpServers` 블록)에 아래와 같이 추가합니다:
+설정 파일(`config.json`의 `mcpServers` 블록)에 아래 구성을 추가합니다:
 
 ```json
 {
   "mcpServers": {
-    "japan-vocal-bgm": {
+    "japan-music": {
       "command": "node",
       "args": ["H:/source/repos/japan-vocal-bgm-mcp/dist/index.js"]
     }
@@ -61,19 +73,17 @@ npm run build
 
 ---
 
-## 💡 지원하는 대표 사이트
+## 💬 에이전트 대화 예시
 
-1. **DOVA-SYNDROME / OpenTracks (`dova-s.jp`)** - 일본 최대 프리 BGM, 상업/유튜브 무료, '歌もの素材' 카테고리
-2. **ピアプロ (piapro.jp)** - 크립톤 공식 하츠네 미쿠/보컬로이드 보컬 및 오프보컬 다운로드
-3. **Audiostock (`audiostock.jp`)** - 저작권 침해 100% 안전 보장 상업용 로열티 프리 보컬 BGM
-4. **魔王魂 (`maou.audio`)** - 오리지널 록/애니송 스타일 무료 보컬곡 다수 수록
-5. **PeriTune (`peritune.com`)** - 일본풍(和風), 판타지 민속 보컬 및 에스닉 코러스
-6. **MusMus (`musmus.main.jp`)** - 감성 어쿠스틱/재즈 보컬 찹 및 코러스
-7. **甘茶の音楽工房 (`amachamusic.chagasi.com`)** - 오케스트라/힐링 합창 코러스
-8. **OtoLogic (`otologic.jp`)** - 보컬 프레이즈/지글 (영상 편집용)
-9. **BOOTH (`booth.pm`)** - 동인 및 인디 작곡가 0원 보컬/보컬로이드 음원
+> 👤 **사용자**: "유튜브 영상 배경음으로 쓸만한 하츠네 미쿠나 보컬 들어간 일본 무료 BGM 사이트 좀 찾아줘."  
+> 🤖 **에이전트 (`search_vocal_bgm_sites` 호출)**:  
+> "Yahoo! Japan 실시간 검색 및 카탈로그에서 보컬로이드 프리 BGM 사이트들을 발굴했습니다:  
+> 1. **D-Elf** (`https://www.d-elf.com/free-bgm/vocaloid`) - 하츠네 미쿠 EDM/락 프리 BGM (상업 무료, 크레딧 필수)  
+> 2. **こんとどぅふぇ** (`https://conte-de-fees.com/`) - 메르헨/동화풍 보컬로이드 BGM (상업 무료)  
+> 3. **DOVA-SYNDROME 歌もの** (`https://dova-s.jp/bgm?vocal=1`) - 240여 개 이상의 유튜브 수익화 무료 보컬 트랙  
+> 각 사이트의 상세 이용 규약과 다운로드 가능 여부를 `inspect_bgm_site`로 확인해 드릴까요?"
 
 ---
 
-## 📄 라이선스
-MIT License © 2026 Hwa-pyeong
+## 📄 License
+MIT License © 2026 [magjangin](https://github.com/magjangin)

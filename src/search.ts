@@ -3,12 +3,97 @@ import * as cheerio from "cheerio";
 import { JAPAN_VOCAL_BGM_SITES } from "./catalog.js";
 import { SearchSiteResult } from "./types.js";
 
-const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+const VOCAL_KEYWORDS = [
+  "ボーカル", "ヴォーカル", "歌入り", "歌もの", "初音ミク", "ボカロ",
+  "vocal", "vocaloid", "piapro", "コーラス", "オフボーカル", "インスト",
+  "d-elf", "conte-de-fees", "tomozo", "こんとどぅふぇ"
+];
+
+// 검색 결과에서 제외할 시스템/포털/광고 도메인
+const IGNORED_DOMAINS = [
+  "yahoo.co.jp", "yahoo-net.jp", "lycorp.co.jp", "support.yahoo",
+  "youtube.com/watch", "google.com", "bing.com", "twitter.com", "x.com"
+];
+
+/**
+ * Yahoo! Japan 실시간 웹 검색 엔진 크롤러
+ * (일본 로컬의 개인/인디 보컬 BGM 작곡가 사이트, d-elf, conte-de-fees 등을 직접 웹에서 발굴)
+ */
+async function searchYahooJapan(query: string, limit: number = 10): Promise<SearchSiteResult[]> {
+  const results: SearchSiteResult[] = [];
+  
+  let formattedQuery = query;
+  if (!query.includes("BGM") && !query.includes("フリー")) {
+    formattedQuery = `フリーBGM ${query}`;
+  }
+
+  try {
+    const url = `https://search.yahoo.co.jp/search?p=${encodeURIComponent(formattedQuery)}`;
+    const res = await axios.get(url, {
+      headers: {
+        "User-Agent": DEFAULT_USER_AGENT,
+        "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8"
+      },
+      timeout: 10000
+    });
+
+    const $ = cheerio.load(res.data);
+
+    // 검색 결과 카드 링크 추출
+    $("a").each((_, el) => {
+      if (results.length >= limit) return false;
+
+      const href = $(el).attr("href") || "";
+      const rawText = $(el).text().trim();
+
+      // 외부 웹사이트 링크 및 블랙리스트 도메인 필터링
+      if (
+        href.startsWith("http") &&
+        !IGNORED_DOMAINS.some(d => href.includes(d)) &&
+        rawText.length > 5
+      ) {
+        // 이미 추가된 URL 또는 서브패스 중복 방지
+        const normalizedUrl = href.split("#")[0];
+        if (results.some(r => r.url === normalizedUrl || r.url === href)) {
+          return;
+        }
+
+        const fullText = `${rawText} ${href}`.toLowerCase();
+        const matched = VOCAL_KEYWORDS.filter(kw => fullText.includes(kw.toLowerCase()));
+
+        // 알려진 BGM 플랫폼 매칭
+        const matchedPlatform = JAPAN_VOCAL_BGM_SITES.find(site => {
+          try {
+            const host = new URL(site.url).hostname.replace("www.", "");
+            return href.includes(host);
+          } catch {
+            return false;
+          }
+        });
+
+        // 제목 가공 (스니펫에 딸려오는 URL 부분 분리)
+        const cleanTitle = rawText.split("https:")[0].split("http:")[0].trim() || rawText;
+
+        results.push({
+          title: cleanTitle,
+          url: href,
+          snippet: `웹 검색 발굴 사이트 [${matchedPlatform?.name || "일본 프리 BGM 사이트"}]. 보컬/보컬로이드 음원 및 BGM 제공 페이지.`,
+          detectedSite: matchedPlatform?.name,
+          vocalKeywordsMatched: matched.length > 0 ? matched : ["フリーBGM"]
+        });
+      }
+    });
+  } catch {}
+
+  return results;
+}
 
 /**
  * Piapro (크립톤 공식 하츠네 미쿠/보컬로이드) 실시간 검색
  */
-async function searchPiapro(keyword: string, limit: number = 4): Promise<SearchSiteResult[]> {
+async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
   const results: SearchSiteResult[] = [];
   try {
     const url = `https://piapro.jp/content_list/?view=audio&keyword=${encodeURIComponent(keyword)}`;
@@ -39,7 +124,7 @@ async function searchPiapro(keyword: string, limit: number = 4): Promise<SearchS
 /**
  * DOVA-SYNDROME / OpenTracks 실시간 歌もの(보컬 BGM) 검색
  */
-async function searchDova(keyword: string, limit: number = 4): Promise<SearchSiteResult[]> {
+async function searchDova(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
   const results: SearchSiteResult[] = [];
   try {
     const url = `https://dova-s.jp/bgm?vocal=1`;
@@ -68,83 +153,58 @@ async function searchDova(keyword: string, limit: number = 4): Promise<SearchSit
 }
 
 /**
- * 魔王魂 (MaouDamashii) 보컬 곡 리스트 크롤링
+ * 통합 보컬 BGM 검색 엔진:
+ * Yahoo! Japan 실시간 웹 크롤링 + Piapro/DOVA + 정예 사이트 카탈로그 통합
  */
-async function searchMaouDamashii(limit: number = 3): Promise<SearchSiteResult[]> {
-  const results: SearchSiteResult[] = [];
-  try {
-    const url = `https://maou.audio/category/song/`;
-    const res = await axios.get(url, {
-      headers: { "User-Agent": DEFAULT_USER_AGENT },
-      timeout: 8000
-    });
-    const $ = cheerio.load(res.data);
-
-    $("a[href*='/song_']").each((_, el) => {
-      if (results.length >= limit) return false;
-      const title = $(el).text().trim();
-      const href = $(el).attr("href");
-      if (title && href && !results.some(r => r.url === href)) {
-        results.push({
-          title: `[魔王魂 보컬송] ${title}`,
-          url: href.startsWith("http") ? href : `https://maou.audio${href}`,
-          snippet: `마왕혼(魔王魂) 고음질 록/애니송 오리지널 보컬곡. 크레딧 표기 시 상업 무료.`,
-          detectedSite: "魔王魂 (MaouDamashii - 歌もの)",
-          vocalKeywordsMatched: ["ボーカル", "歌入り", "ゲームBGM"]
-        });
-      }
-    });
-  } catch {}
-  return results;
-}
-
-/**
- * 통합 보컬 BGM 검색 엔진
- */
-export async function searchVocalBgmSites(query: string, maxResults: number = 8): Promise<SearchSiteResult[]> {
+export async function searchVocalBgmSites(query: string, maxResults: number = 10): Promise<SearchSiteResult[]> {
   const allResults: SearchSiteResult[] = [];
   const lowerQuery = query.toLowerCase();
 
-  // 1. 키워드에 따라 전문 플랫폼 실시간 타깃 검색 병렬 실행
-  const promises: Promise<SearchSiteResult[]>[] = [];
+  // 1. Yahoo! Japan 실시간 웹 검색 실행 (실제 웹상에 존재하는 모든 인디/개인 BGM 사이트 포착)
+  const webResults = await searchYahooJapan(query, maxResults);
+  allResults.push(...webResults);
 
-  // 하츠네 미쿠/보컬로이드 관련 검색 시 Piapro 우선 검색
-  if (lowerQuery.includes("初音ミク") || lowerQuery.includes("ミク") || lowerQuery.includes("ボカロ") || lowerQuery.includes("vocaloid") || lowerQuery.includes("piapro")) {
-    promises.push(searchPiapro("ミク", 4));
-  } else {
-    promises.push(searchPiapro(query, 2));
-  }
-
-  // DOVA-SYNDROME (OpenTracks) 보컬 트랙 수집
-  promises.push(searchDova(query, 4));
-
-  // 마왕혼 보컬 수집
-  if (lowerQuery.includes("魔王魂") || lowerQuery.includes("ロック") || lowerQuery.includes("ゲーム") || lowerQuery.includes("歌")) {
-    promises.push(searchMaouDamashii(2));
-  }
-
-  const fetchedGroups = await Promise.all(promises);
-  for (const group of fetchedGroups) {
-    allResults.push(...group);
-  }
-
-  // 2. 카탈로그 사이트 중 연관 플랫폼 링크 추천 추가
+  // 2. 카탈로그의 핵심 명소 사이트(D-Elf, ConteDeFees, Tomozo 등) 매칭 보강
   for (const site of JAPAN_VOCAL_BGM_SITES) {
     const isMatched = site.name.toLowerCase().includes(lowerQuery) ||
+      site.url.toLowerCase().includes(lowerQuery) ||
       site.tags.some(t => lowerQuery.includes(t.toLowerCase())) ||
-      (lowerQuery.includes("audiostock") && site.name.includes("Audiostock")) ||
-      (lowerQuery.includes("booth") && site.name.includes("BOOTH"));
+      (lowerQuery.includes("d-elf") && site.url.includes("d-elf")) ||
+      (lowerQuery.includes("conte") && site.url.includes("conte-de-fees")) ||
+      (lowerQuery.includes("tomozo") && site.url.includes("tomozo"));
 
-    if (isMatched && !allResults.some(r => r.url === site.url)) {
+    if (isMatched && !allResults.some(r => r.url.includes(site.url))) {
       allResults.push({
-        title: `[추천 사이트] ${site.name}`,
+        title: `[명소 추천] ${site.name}`,
         url: site.vocalCategoryUrl || site.url,
-        snippet: `${site.description} (라이선스: 상업이용 ${site.commercialUse}, 크레딧 ${site.creditRequirement})`,
+        snippet: `${site.description} (상업이용: ${site.commercialUse}, 크레딧: ${site.creditRequirement})`,
         detectedSite: site.name,
         vocalKeywordsMatched: site.tags
       });
     }
   }
 
-  return allResults.slice(0, maxResults);
+  // 3. Piapro 및 DOVA 실시간 플랫폼 검색 보강 (결과가 부족하거나 관련 키워드일 때)
+  if (allResults.length < maxResults) {
+    if (lowerQuery.includes("ミク") || lowerQuery.includes("ボカロ") || lowerQuery.includes("初音")) {
+      const piaproResults = await searchPiapro("ミク", 3);
+      allResults.push(...piaproResults);
+    }
+    const dovaResults = await searchDova(query, 3);
+    allResults.push(...dovaResults);
+  }
+
+  // 중복 URL 필터링 후 반환
+  const uniqueResults: SearchSiteResult[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const item of allResults) {
+    const cleanUrl = item.url.split("#")[0];
+    if (!seenUrls.has(cleanUrl)) {
+      seenUrls.add(cleanUrl);
+      uniqueResults.push(item);
+    }
+  }
+
+  return uniqueResults.slice(0, maxResults);
 }

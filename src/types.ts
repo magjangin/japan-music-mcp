@@ -1,3 +1,5 @@
+import type { LibraryScanSummary } from "./localLibrary.js";
+
 export interface BgmSiteInfo {
   name: string;
   url: string;
@@ -24,6 +26,7 @@ export interface SearchVocalResponse {
   results: SearchSiteResult[];
   warnings: string[];
   cached?: boolean;
+  libraryScan?: LibraryScanSummary;
 }
 
 export interface SiteInspectionResult {

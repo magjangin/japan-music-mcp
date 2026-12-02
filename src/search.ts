@@ -1,6 +1,7 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { JAPAN_VOCAL_BGM_SITES } from "./catalog.js";
+import { filterOwnedItems, scanOwnedLibrary } from "./localLibrary.js";
 import { SearchSiteResult, SearchVocalResponse } from "./types.js";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -199,29 +200,50 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
 }
 
 /**
- * 통합 보컬 BGM 검색 엔진 (경고 및 캐시 메타 포함)
+ * 통합 보컬 BGM 검색 엔진 (로컬 보유 음원 선조회·제외, 경고 및 캐시 메타 포함)
  */
-export async function searchVocalBgmSitesWithMeta(query: string, maxResults: number = 10): Promise<SearchVocalResponse> {
+export async function searchVocalBgmSitesWithMeta(
+  query: string,
+  maxResults: number = 10,
+  excludeOwned: boolean = true,
+  libraryDir?: string
+): Promise<SearchVocalResponse> {
   const cleanLimit = Math.max(1, Math.min(Math.trunc(maxResults) || 10, 20));
   const cleanQuery = String(query || "").trim();
+
+  if (excludeOwned) {
+    scanOwnedLibrary(libraryDir);
+  }
+
+  const applyPostFilter = (rawPool: SearchSiteResult[], warnings: string[], cached: boolean): SearchVocalResponse => {
+    const { kept, libraryScan } = filterOwnedItems(rawPool, r => r.url, { excludeOwned, libraryDir });
+    return {
+      results: kept.slice(0, cleanLimit),
+      warnings,
+      cached,
+      libraryScan
+    };
+  };
+
   const cacheKey = `${cleanQuery.toLowerCase()}::${cleanLimit}`;
 
   const cached = searchCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-    return { ...cached.data, cached: true };
+    return applyPostFilter(cached.data.results, cached.data.warnings, true);
   }
 
   const lowerQuery = cleanQuery.toLowerCase();
   const warnings: string[] = [];
   const allResults: SearchSiteResult[] = [];
+  const fetchCount = Math.min(20, cleanLimit + 6);
 
   const shouldSearchPiapro = /ミク|ボカロ|初音|vocaloid|piapro|보컬로이드|미쿠/i.test(cleanQuery);
   const piaproKw = extractPiaproKeyword(cleanQuery);
 
   const [yahooRes, piaproRes, dovaRes] = await Promise.allSettled([
-    searchYahooJapan(cleanQuery, cleanLimit),
-    shouldSearchPiapro ? searchPiapro(piaproKw, 3) : Promise.resolve([] as SearchSiteResult[]),
-    searchDova(cleanQuery, 3)
+    searchYahooJapan(cleanQuery, fetchCount),
+    shouldSearchPiapro ? searchPiapro(piaproKw, 5) : Promise.resolve([] as SearchSiteResult[]),
+    searchDova(cleanQuery, 5)
   ]);
 
   if (yahooRes.status === "fulfilled") {
@@ -275,18 +297,23 @@ export async function searchVocalBgmSitesWithMeta(query: string, maxResults: num
   }
 
   const responseData: SearchVocalResponse = {
-    results: uniqueResults.slice(0, cleanLimit),
+    results: uniqueResults,
     warnings,
     cached: false
   };
 
-  if (responseData.results.length > 0) {
+  if (uniqueResults.length > 0) {
     setBoundedCache(cacheKey, responseData);
   }
-  return responseData;
+  return applyPostFilter(uniqueResults, warnings, false);
 }
 
-export async function searchVocalBgmSites(query: string, maxResults: number = 10): Promise<SearchSiteResult[]> {
-  const res = await searchVocalBgmSitesWithMeta(query, maxResults);
+export async function searchVocalBgmSites(
+  query: string,
+  maxResults: number = 10,
+  excludeOwned: boolean = true,
+  libraryDir?: string
+): Promise<SearchSiteResult[]> {
+  const res = await searchVocalBgmSitesWithMeta(query, maxResults, excludeOwned, libraryDir);
   return res.results;
 }

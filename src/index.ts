@@ -9,26 +9,30 @@ import { searchVocalBgmSitesWithMeta } from "./search.js";
 // MCP 서버 초기화
 const server = new McpServer({
   name: "japan-vocal-bgm-mcp",
-  version: "1.1.0"
+  version: "1.2.0"
 });
 
 // 도구 1: 보컬 BGM 사이트 실시간 검색
 server.tool(
   "search_vocal_bgm_sites",
-  "Yahoo! Japan 웹 검색 + Piapro/OpenTracks(DOVA) 병렬 크롤링으로 보컬이 들어간 일본 로열티 프리 BGM, 하츠네 미쿠/보컬로이드 음원 사이트를 검색하고 추천합니다.",
+  "가장 먼저 로컬 보유 음원 폴더(기본: H:\\유튜브 곡 모음\\음악원본 저작권 X)를 스캔해 이미 다운받은 곡을 제외한 뒤, Yahoo! Japan + Piapro/OpenTracks(DOVA) 병렬 크롤링으로 일본 로열티 프리 보컬 BGM을 검색합니다.",
   {
     query: z.string().min(1).describe("검색할 키워드 (예: 'フリーBGM 初音ミク', 'audiostock ボーカル', 'フリーBGM 歌入り サイバーパンク', '和風 歌 BGM')"),
-    maxResults: z.number().int().min(1).max(20).optional().default(6).describe("가져올 최대 결과 개수 (1~20, 기본값: 6)")
+    maxResults: z.number().int().min(1).max(20).optional().default(6).describe("가져올 최대 결과 개수 (1~20, 기본값: 6)"),
+    excludeOwned: z.boolean().optional().default(true).describe("로컬 보유 음원 폴더에 이미 있는 곡/앨범 제외 여부 (기본값: true)"),
+    libraryDir: z.string().optional().describe("보유 음원 확인 폴더 경로 (생략 시 기본 H:\\유튜브 곡 모음\\음악원본 저작권 X)")
   },
-  async ({ query, maxResults }) => {
-    const { results, warnings, cached } = await searchVocalBgmSitesWithMeta(query, maxResults);
+  async ({ query, maxResults, excludeOwned, libraryDir }) => {
+    const { results, warnings, cached, libraryScan } = await searchVocalBgmSitesWithMeta(query, maxResults, excludeOwned, libraryDir);
     return {
       content: [
         {
           type: "text",
           text: JSON.stringify({
             query,
+            excludeOwned,
             cached: !!cached,
+            libraryScan,
             totalFound: results.length,
             ...(warnings.length > 0 ? { warnings } : {}),
             results: results.map(r => ({

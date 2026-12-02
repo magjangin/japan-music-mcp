@@ -23,7 +23,7 @@ Yahoo! Japan 실시간 웹 크롤러를 내장하여, 대형 포털뿐만 아니
 
 | Tool | Parameters | 설명 |
 | :--- | :--- | :--- |
-| `search_vocal_bgm_sites` | `query` (string)<br>`maxResults` (1~20, 기본: 6)<br>`excludeOwned` (boolean, 기본: true)<br>`libraryDir` (string, 옵션) | 가장 먼저 로컬 보유 음원(`H:\유튜브 곡 모음\음악원본 저작권 X`)을 조회해 보유 곡을 제외한 뒤, Yahoo! Japan 카드 + Piapro/OpenTracks 병렬 검색 (검색 5분·로컬 60초 캐시) |
+| `search_vocal_bgm_sites` | `query` (string)<br>`maxResults` (1~20, 기본: 6)<br>`excludeOwned` (boolean, 기본: true)<br>`libraryDir` (string, 옵션) | 가장 먼저 로컬 보유 음원(`H:\유튜브 곡 모음\음악원본 저작권 X`)을 조회해 보유 곡을 제외하고 관련 보유 곡 이름(`excludedItems`, `relatedOwnedNames`)을 선행 나열하도록 표시 지시(`agentDisplayNotice`, `displayInstruction`)와 함께 Yahoo! Japan 카드 + Piapro/OpenTracks 병렬 검색 (검색 5분·로컬 60초 캐시) |
 | `inspect_bgm_site` | `url` (string, 공개 http/https URL) | 특정 BGM 사이트나 음원 페이지를 직접 방문하여 보컬 유무, 상업적 이용 가능 여부, 크레딧 조건, 오디오 링크 정밀 분석 (사설 IP 차단) |
 | `get_vocal_bgm_catalog` | `filter` ("all" \| "free_commercial" \| "vocaloid" \| "paid_commercial") | OpenTracks(DOVA-SYNDROME), Audiostock, D-Elf, ConteDeFees, Piapro 등 검증된 12대 BGM 사이트 목록 및 라이선스 가이드 조회 |
 

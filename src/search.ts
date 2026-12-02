@@ -216,7 +216,11 @@ export async function searchVocalBgmSitesWithMeta(
   }
 
   const applyPostFilter = (rawPool: SearchSiteResult[], warnings: string[], cached: boolean): SearchVocalResponse => {
-    const { kept, libraryScan } = filterOwnedItems(rawPool, r => r.url, { excludeOwned, libraryDir });
+    const { kept, libraryScan } = filterOwnedItems(rawPool, r => r.url, {
+      excludeOwned,
+      libraryDir,
+      query: cleanQuery
+    });
     return {
       results: kept.slice(0, cleanLimit),
       warnings,

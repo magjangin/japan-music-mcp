@@ -9,13 +9,13 @@ import { searchVocalBgmSitesWithMeta } from "./search.js";
 // MCP 서버 초기화
 const server = new McpServer({
   name: "japan-vocal-bgm-mcp",
-  version: "1.2.0"
+  version: "1.2.1"
 });
 
 // 도구 1: 보컬 BGM 사이트 실시간 검색
 server.tool(
   "search_vocal_bgm_sites",
-  "가장 먼저 로컬 보유 음원 폴더(기본: H:\\유튜브 곡 모음\\음악원본 저작권 X)를 스캔해 이미 다운받은 곡을 제외한 뒤, Yahoo! Japan + Piapro/OpenTracks(DOVA) 병렬 크롤링으로 일본 로열티 프리 보컬 BGM을 검색합니다.",
+  "가장 먼저 로컬 보유 음원 폴더(기본: H:\\유튜브 곡 모음\\음악원본 저작권 X)를 스캔해 이미 다운받은 곡을 제외하고 관련 보유 곡 이름(libraryScan.excludedItems 및 libraryScan.relatedOwnedNames)을 함께 수집한 뒤, Yahoo! Japan + Piapro/OpenTracks(DOVA) 병렬 크롤링으로 일본 로열티 프리 보컬 BGM을 검색합니다. 에이전트는 응답 시 반드시 [이미 보유 중인 곡/앨범 (제외됨)] 목록을 먼저 표시한 뒤 신규 추천 목록을 안내해야 합니다.",
   {
     query: z.string().min(1).describe("검색할 키워드 (예: 'フリーBGM 初音ミク', 'audiostock ボーカル', 'フリーBGM 歌入り サイバーパンク', '和風 歌 BGM')"),
     maxResults: z.number().int().min(1).max(20).optional().default(6).describe("가져올 최대 결과 개수 (1~20, 기본값: 6)"),
@@ -29,6 +29,7 @@ server.tool(
         {
           type: "text",
           text: JSON.stringify({
+            agentDisplayNotice: libraryScan?.displayInstruction || "사용자에게 안내할 때 반드시 [이미 보유 중인 곡/앨범 (제외됨)] 목록(excludedItems 및 relatedOwnedNames)을 먼저 나열한 뒤, [보유 곡 제외 신규 추천 목록]을 구분해 표시하세요.",
             query,
             excludeOwned,
             cached: !!cached,

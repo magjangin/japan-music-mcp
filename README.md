@@ -23,9 +23,9 @@ Yahoo! Japan 실시간 웹 크롤러를 내장하여, 대형 포털뿐만 아니
 
 | Tool | Parameters | 설명 |
 | :--- | :--- | :--- |
-| `search_vocal_bgm_sites` | `query` (string)<br>`maxResults` (number, 기본: 6) | Yahoo! Japan 실시간 검색 + Piapro/DOVA 타깃 크롤링으로 보컬/보컬로이드 프리 BGM 사이트 및 트랙 검색 |
-| `inspect_bgm_site` | `url` (string, URL) | 특정 BGM 사이트나 음원 페이지를 직접 방문하여 보컬 유무, 상업적 이용 가능 여부, 크레딧 조건, 오디오 링크 정밀 분석 |
-| `get_vocal_bgm_catalog` | `filter` ("all" \| "free_commercial" \| "vocaloid" \| "paid_commercial") | DOVA-SYNDROME, D-Elf, ConteDeFees, Audiostock, Piapro 등 검증된 12대 BGM 사이트 목록 및 라이선스 가이드 조회 |
+| `search_vocal_bgm_sites` | `query` (string)<br>`maxResults` (1~20, 기본: 6) | Yahoo! Japan 카드 크롤링 + Piapro/OpenTracks(DOVA) 병렬 검색으로 보컬/보컬로이드 프리 BGM 사이트 및 트랙 검색 (5분 캐시) |
+| `inspect_bgm_site` | `url` (string, 공개 http/https URL) | 특정 BGM 사이트나 음원 페이지를 직접 방문하여 보컬 유무, 상업적 이용 가능 여부, 크레딧 조건, 오디오 링크 정밀 분석 (사설 IP 차단) |
+| `get_vocal_bgm_catalog` | `filter` ("all" \| "free_commercial" \| "vocaloid" \| "paid_commercial") | OpenTracks(DOVA-SYNDROME), Audiostock, D-Elf, ConteDeFees, Piapro 등 검증된 12대 BGM 사이트 목록 및 라이선스 가이드 조회 |
 
 ---
 
@@ -34,7 +34,7 @@ Yahoo! Japan 실시간 웹 크롤러를 내장하여, 대형 포털뿐만 아니
 * **D-Elf (`d-elf.com`)**: 트랜스, EDM, 락 스타일 하츠네 미쿠/IA 보컬로이드 프리 BGM의 전통 강자 (상업 무료)
 * **こんとどぅふぇ (`conte-de-fees.com`)**: 동화풍, 메르헨, 아기자기한 감성의 보컬로이드 & 보컬 프리 BGM (상업 무료)
 * **ともぞー保管庫 (`tomozo-music.net`)**: 밝은 팝, 록 스타일 하츠네 미쿠 mp3 BGM 및 반주 (상업 무료)
-* **DOVA-SYNDROME / OpenTracks (`dova-s.jp`)**: 일본 최대 프리 BGM 포털, 유튜브 수익화 기본 무료, '歌もの素材' 카테고리
+* **DOVA-SYNDROME / OpenTracks (`opentracks.com`)**: 일본 최대 프리 BGM 포털(구 `dova-s.jp` → `opentracks.com` 이전), 유튜브 수익화 기본 무료, '歌もの素材' 카테고리
 * **ピアプロ (`piapro.jp`)**: 크립톤 공식 하츠네 미쿠/보컬로이드 보컬 및 오프보컬 플랫폼
 * **Audiostock (`audiostock.jp`)**: 저작권 침해 100% 안전 보장 상업용 로열티 프리 보컬 BGM
 * **魔王魂 (`maou.audio`)**: 퀄리티 높은 오리지널 가요/록/애니송 스타일 무료 보컬곡 다수 수록
@@ -80,7 +80,7 @@ npm run build
 > "Yahoo! Japan 실시간 검색 및 카탈로그에서 보컬로이드 프리 BGM 사이트들을 발굴했습니다:  
 > 1. **D-Elf** (`https://www.d-elf.com/free-bgm/vocaloid`) - 하츠네 미쿠 EDM/락 프리 BGM (상업 무료, 크레딧 필수)  
 > 2. **こんとどぅふぇ** (`https://conte-de-fees.com/`) - 메르헨/동화풍 보컬로이드 BGM (상업 무료)  
-> 3. **DOVA-SYNDROME 歌もの** (`https://dova-s.jp/bgm?vocal=1`) - 240여 개 이상의 유튜브 수익화 무료 보컬 트랙  
+> 3. **OpenTracks (구 DOVA-SYNDROME) 歌もの** (`https://opentracks.com/bgm?vocal=1`) - 유튜브 수익화 무료 보컬 트랙  
 > 각 사이트의 상세 이용 규약과 다운로드 가능 여부를 `inspect_bgm_site`로 확인해 드릴까요?"
 
 ---

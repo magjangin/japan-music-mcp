@@ -1,0 +1,19 @@
+# japan-vocal-bgm-mcp — 에이전트 진입점 (AGENTS.md)
+
+> 최종 갱신: 2026-12-02 (v1.1.0) | MCP 서버명: `japan-music-mcp`
+> 일본 보컬·보컬로이드 프리 BGM 사이트 검색(Yahoo! Japan + Piapro + OpenTracks 병렬) 및 라이선스·오디오 링크 분석 MCP 서버. 게임 모드가 아니므로 Build ID/DepotDownloader/`.acf`/Mono·Il2Cpp 백엔드는 해당 없음.
+
+## 핵심 스택 및 빌드
+- **런타임:** TypeScript + Node.js ESM (`@modelcontextprotocol/sdk`, `axios`, `cheerio`, `zod`).
+- **빌드 명령:** `npm run build` (`tsc` → `dist/index.js`). Antigravity/Claude Code는 `dist/index.js`를 실행하므로 `src/` 수정 후 반드시 빌드해야 한다.
+
+## 상시 불변식 & 설계 의도
+1. **SSRF 방어 (`assertPublicHttpUrl`):** `inspect_bgm_site`는 `http(s)` 공개 주소만 허용하며 `localhost`, 루프백(`127.*`/`::1`), 사설 대역(`10.*`, `172.16-31.*`, `192.168.*`, `169.254.*`)을 차단한다.
+2. **오탐 방지 (`inspect.ts`):** `$("script, style, noscript").remove()` 후 분석하며, `inst`는 단어 경계(`\binst\.?\b`)로 검사해 `instagram`/`install` 등 영단어 오탐을 방지한다. 정규식에는 `/g` 플래그를 쓰지 않는다.
+3. **병렬 검색 & 캐시 (`search.ts`):** Yahoo! Japan(`.sw-CardBase` 카드 파싱으로 실제 제목·스니펫 추출), Piapro(사용자 키워드 반영), OpenTracks(`opentracks.com`)를 `Promise.allSettled`로 병렬 실행하고 실패 소스는 `warnings`에 노출한다(5분 TTL, 최대 50건 캐시).
+
+## 검증 명령
+```powershell
+npm run build
+'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | node "H:\source\repos\japan-vocal-bgm-mcp\dist\index.js"
+```

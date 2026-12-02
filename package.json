@@ -1,7 +1,7 @@
 {
   "name": "japan-vocal-bgm-mcp",
-  "version": "1.0.0",
-  "description": "Model Context Protocol (MCP) server for discovering and inspecting Japanese royalty-free vocal BGM websites (DOVA-SYNDROME, Audiostock, Piapro/Hatsune Miku, MaouDamashii, etc.)",
+  "version": "1.1.0",
+  "description": "Model Context Protocol (MCP) server for discovering and inspecting Japanese royalty-free vocal BGM websites (OpenTracks/DOVA-SYNDROME, Audiostock, Piapro/Hatsune Miku, MaouDamashii, etc.)",
   "main": "dist/index.js",
   "type": "module",
   "bin": {

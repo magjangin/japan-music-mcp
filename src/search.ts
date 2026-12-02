@@ -1,9 +1,23 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { JAPAN_VOCAL_BGM_SITES } from "./catalog.js";
-import { SearchSiteResult } from "./types.js";
+import { SearchSiteResult, SearchVocalResponse } from "./types.js";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 50;
+const searchCache = new Map<string, { fetchedAt: number; data: SearchVocalResponse }>();
+
+function setBoundedCache(key: string, value: SearchVocalResponse) {
+  if (searchCache.has(key)) {
+    searchCache.delete(key);
+  } else if (searchCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest !== undefined) searchCache.delete(oldest);
+  }
+  searchCache.set(key, { fetchedAt: Date.now(), data: value });
+}
 
 const VOCAL_KEYWORDS = [
   "ボーカル", "ヴォーカル", "歌入り", "歌もの", "初音ミク", "ボカロ",
@@ -17,75 +31,103 @@ const IGNORED_DOMAINS = [
   "youtube.com/watch", "google.com", "bing.com", "twitter.com", "x.com"
 ];
 
+function normalizeUrlKey(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl.split("#")[0]);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    const path = u.pathname.replace(/\/+$/, "") || "/";
+    return `${u.protocol}//${host}${path}${u.search}`;
+  } catch {
+    return rawUrl.split("#")[0].replace(/\/+$/, "");
+  }
+}
+
+function matchKnownPlatform(href: string) {
+  return JAPAN_VOCAL_BGM_SITES.find(site => {
+    try {
+      const host = new URL(site.url).hostname.replace(/^www\./, "");
+      return href.toLowerCase().includes(host);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function extractPiaproKeyword(query: string): string {
+  const cleaned = query
+    .replace(/フリーBGM|フリー音楽|BGM|無料|商用利用可?|ボーカル|歌入り|歌もの/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || "ミク";
+}
+
 /**
  * Yahoo! Japan 실시간 웹 검색 엔진 크롤러
- * (일본 로컬의 개인/인디 보컬 BGM 작곡가 사이트, d-elf, conte-de-fees 등을 직접 웹에서 발굴)
  */
 async function searchYahooJapan(query: string, limit: number = 10): Promise<SearchSiteResult[]> {
   const results: SearchSiteResult[] = [];
-  
+  const seenKeys = new Set<string>();
+
   let formattedQuery = query;
   if (!query.includes("BGM") && !query.includes("フリー")) {
     formattedQuery = `フリーBGM ${query}`;
   }
 
-  try {
-    const url = `https://search.yahoo.co.jp/search?p=${encodeURIComponent(formattedQuery)}`;
-    const res = await axios.get(url, {
-      headers: {
-        "User-Agent": DEFAULT_USER_AGENT,
-        "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8"
-      },
-      timeout: 10000
+  const url = `https://search.yahoo.co.jp/search?p=${encodeURIComponent(formattedQuery)}`;
+  const res = await axios.get(url, {
+    headers: {
+      "User-Agent": DEFAULT_USER_AGENT,
+      "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8"
+    },
+    timeout: 10000
+  });
+
+  const $ = cheerio.load(res.data);
+
+  const pushCard = (href: string, titleText: string, snippetText: string) => {
+    if (results.length >= limit) return;
+    if (!href.startsWith("http") || IGNORED_DOMAINS.some(d => href.includes(d))) return;
+    const cleanTitle = titleText.split("https:")[0].split("http:")[0].trim();
+    if (cleanTitle.length <= 3) return;
+
+    const key = normalizeUrlKey(href);
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+
+    const fullText = `${cleanTitle} ${snippetText} ${href}`.toLowerCase();
+    const matched = VOCAL_KEYWORDS.filter(kw => fullText.includes(kw.toLowerCase()));
+    const matchedPlatform = matchKnownPlatform(href);
+
+    results.push({
+      title: cleanTitle,
+      url: href,
+      snippet: snippetText || `웹 검색 발굴 사이트 [${matchedPlatform?.name || "일본 프리 BGM 사이트"}].`,
+      detectedSite: matchedPlatform?.name,
+      vocalKeywordsMatched: matched.length > 0 ? matched : ["フリーBGM"]
     });
+  };
 
-    const $ = cheerio.load(res.data);
+  // 1차: Yahoo 검색 결과 카드(.sw-CardBase) 정밀 파싱
+  $(".sw-CardBase").each((_, card) => {
+    if (results.length >= limit) return false;
+    const link = $(card).find("a[href^='http']").first();
+    const href = link.attr("href") || "";
+    const h3Title = $(card).find("h3").first().text().trim() || link.text().trim();
+    const summary = $(card).find(".sw-Card__summary").first().text().replace(/\s+/g, " ").trim();
+    pushCard(href, h3Title, summary);
+  });
 
-    // 검색 결과 카드 링크 추출
+  // 2차 폴백: 카드 셀렉터가 비어 있을 때만 일반 링크 스캔
+  if (results.length === 0) {
     $("a").each((_, el) => {
       if (results.length >= limit) return false;
-
       const href = $(el).attr("href") || "";
       const rawText = $(el).text().trim();
-
-      // 외부 웹사이트 링크 및 블랙리스트 도메인 필터링
-      if (
-        href.startsWith("http") &&
-        !IGNORED_DOMAINS.some(d => href.includes(d)) &&
-        rawText.length > 5
-      ) {
-        // 이미 추가된 URL 또는 서브패스 중복 방지
-        const normalizedUrl = href.split("#")[0];
-        if (results.some(r => r.url === normalizedUrl || r.url === href)) {
-          return;
-        }
-
-        const fullText = `${rawText} ${href}`.toLowerCase();
-        const matched = VOCAL_KEYWORDS.filter(kw => fullText.includes(kw.toLowerCase()));
-
-        // 알려진 BGM 플랫폼 매칭
-        const matchedPlatform = JAPAN_VOCAL_BGM_SITES.find(site => {
-          try {
-            const host = new URL(site.url).hostname.replace("www.", "");
-            return href.includes(host);
-          } catch {
-            return false;
-          }
-        });
-
-        // 제목 가공 (스니펫에 딸려오는 URL 부분 분리)
-        const cleanTitle = rawText.split("https:")[0].split("http:")[0].trim() || rawText;
-
-        results.push({
-          title: cleanTitle,
-          url: href,
-          snippet: `웹 검색 발굴 사이트 [${matchedPlatform?.name || "일본 프리 BGM 사이트"}]. 보컬/보컬로이드 음원 및 BGM 제공 페이지.`,
-          detectedSite: matchedPlatform?.name,
-          vocalKeywordsMatched: matched.length > 0 ? matched : ["フリーBGM"]
-        });
+      if (rawText.length > 5) {
+        pushCard(href, rawText, "");
       }
     });
-  } catch {}
+  }
 
   return results;
 }
@@ -95,29 +137,27 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
  */
 async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
   const results: SearchSiteResult[] = [];
-  try {
-    const url = `https://piapro.jp/content_list/?view=audio&keyword=${encodeURIComponent(keyword)}`;
-    const res = await axios.get(url, {
-      headers: { "User-Agent": DEFAULT_USER_AGENT },
-      timeout: 8000
-    });
-    const $ = cheerio.load(res.data);
+  const url = `https://piapro.jp/content_list/?view=audio&keyword=${encodeURIComponent(keyword)}`;
+  const res = await axios.get(url, {
+    headers: { "User-Agent": DEFAULT_USER_AGENT },
+    timeout: 8000
+  });
+  const $ = cheerio.load(res.data);
 
-    $("a[href*='/t/']").each((_, el) => {
-      if (results.length >= limit) return false;
-      const title = $(el).text().trim();
-      const href = $(el).attr("href");
-      if (title && href && !results.some(r => r.url.endsWith(href))) {
-        results.push({
-          title: `[Piapro 보컬로이드] ${title}`,
-          url: `https://piapro.jp${href}`,
-          snippet: `크립톤 piapro 공식 플랫폼 음원. 하츠네 미쿠/보컬로이드 보컬 또는 오프보컬 트랙.`,
-          detectedSite: "ピアプロ (piapro)",
-          vocalKeywordsMatched: ["初音ミク", "ボカロ", "piapro", "vocaloid"]
-        });
-      }
-    });
-  } catch {}
+  $("a[href*='/t/']").each((_, el) => {
+    if (results.length >= limit) return false;
+    const title = $(el).text().trim();
+    const href = $(el).attr("href");
+    if (title && href && !results.some(r => r.url.endsWith(href))) {
+      results.push({
+        title: `[Piapro 보컬로이드] ${title}`,
+        url: new URL(href, "https://piapro.jp").href,
+        snippet: `크립톤 piapro 공식 플랫폼 음원('${keyword}' 검색). 하츠네 미쿠/보컬로이드 보컬 또는 오프보컬 트랙.`,
+        detectedSite: "ピアプロ (piapro)",
+        vocalKeywordsMatched: ["初音ミク", "ボカロ", "piapro", "vocaloid"]
+      });
+    }
+  });
   return results;
 }
 
@@ -125,46 +165,72 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
  * DOVA-SYNDROME / OpenTracks 실시간 歌もの(보컬 BGM) 검색
  */
 async function searchDova(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
-  const results: SearchSiteResult[] = [];
-  try {
-    const url = `https://dova-s.jp/bgm?vocal=1`;
-    const res = await axios.get(url, {
-      headers: { "User-Agent": DEFAULT_USER_AGENT },
-      timeout: 8000
-    });
-    const $ = cheerio.load(res.data);
+  const collected: Array<SearchSiteResult & { score: number }> = [];
+  const tokens = keyword.toLowerCase().split(/\s+/).filter(t => t.length >= 2);
+  const url = `https://opentracks.com/bgm?vocal=1`;
+  const res = await axios.get(url, {
+    headers: { "User-Agent": DEFAULT_USER_AGENT },
+    timeout: 8000
+  });
+  const $ = cheerio.load(res.data);
 
-    $("a[href*='/bgm/detail/']").each((_, el) => {
-      if (results.length >= limit) return false;
-      const title = $(el).text().trim();
-      const href = $(el).attr("href");
-      if (title && href && !results.some(r => r.url.endsWith(href))) {
-        results.push({
-          title: `[DOVA-SYNDROME 歌もの] ${title}`,
-          url: `https://dova-s.jp${href}`,
-          snippet: `상업적 이용 및 유튜브 무료 지원. DOVA-SYNDROME(OpenTracks) 공식 보컬 BGM 트랙.`,
+  $("a[href*='/bgm/detail/']").each((_, el) => {
+    const title = $(el).text().trim();
+    const href = $(el).attr("href");
+    if (title && href) {
+      const fullUrl = new URL(href, "https://opentracks.com").href;
+      if (!collected.some(r => r.url === fullUrl)) {
+        const lower = title.toLowerCase();
+        const score = tokens.reduce((acc, tk) => acc + (lower.includes(tk) ? 1 : 0), 0);
+        collected.push({
+          title: `[OpenTracks/DOVA 歌もの] ${title}`,
+          url: fullUrl,
+          snippet: `상업적 이용 및 유튜브 무료 지원. OpenTracks(구 DOVA-SYNDROME) 공식 보컬 BGM 트랙.`,
           detectedSite: "DOVA-SYNDROME / OpenTracks (歌もの素材)",
-          vocalKeywordsMatched: ["ボーカル", "歌もの", "フリーBGM", "商用利用無料"]
+          vocalKeywordsMatched: ["ボーカル", "歌もの", "フリーBGM", "商用利用無料"],
+          score
         });
       }
-    });
-  } catch {}
-  return results;
+    }
+  });
+
+  collected.sort((a, b) => b.score - a.score);
+  return collected.slice(0, limit).map(({ score: _score, ...rest }) => rest);
 }
 
 /**
- * 통합 보컬 BGM 검색 엔진:
- * Yahoo! Japan 실시간 웹 크롤링 + Piapro/DOVA + 정예 사이트 카탈로그 통합
+ * 통합 보컬 BGM 검색 엔진 (경고 및 캐시 메타 포함)
  */
-export async function searchVocalBgmSites(query: string, maxResults: number = 10): Promise<SearchSiteResult[]> {
+export async function searchVocalBgmSitesWithMeta(query: string, maxResults: number = 10): Promise<SearchVocalResponse> {
+  const cleanLimit = Math.max(1, Math.min(Math.trunc(maxResults) || 10, 20));
+  const cleanQuery = String(query || "").trim();
+  const cacheKey = `${cleanQuery.toLowerCase()}::${cleanLimit}`;
+
+  const cached = searchCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return { ...cached.data, cached: true };
+  }
+
+  const lowerQuery = cleanQuery.toLowerCase();
+  const warnings: string[] = [];
   const allResults: SearchSiteResult[] = [];
-  const lowerQuery = query.toLowerCase();
 
-  // 1. Yahoo! Japan 실시간 웹 검색 실행 (실제 웹상에 존재하는 모든 인디/개인 BGM 사이트 포착)
-  const webResults = await searchYahooJapan(query, maxResults);
-  allResults.push(...webResults);
+  const shouldSearchPiapro = /ミク|ボカロ|初音|vocaloid|piapro|보컬로이드|미쿠/i.test(cleanQuery);
+  const piaproKw = extractPiaproKeyword(cleanQuery);
 
-  // 2. 카탈로그의 핵심 명소 사이트(D-Elf, ConteDeFees, Tomozo 등) 매칭 보강
+  const [yahooRes, piaproRes, dovaRes] = await Promise.allSettled([
+    searchYahooJapan(cleanQuery, cleanLimit),
+    shouldSearchPiapro ? searchPiapro(piaproKw, 3) : Promise.resolve([] as SearchSiteResult[]),
+    searchDova(cleanQuery, 3)
+  ]);
+
+  if (yahooRes.status === "fulfilled") {
+    allResults.push(...yahooRes.value);
+  } else {
+    warnings.push(`Yahoo! Japan 검색 실패: ${yahooRes.reason?.message || String(yahooRes.reason)}`);
+  }
+
+  // 카탈로그의 핵심 명소 사이트 매칭 보강
   for (const site of JAPAN_VOCAL_BGM_SITES) {
     const isMatched = site.name.toLowerCase().includes(lowerQuery) ||
       site.url.toLowerCase().includes(lowerQuery) ||
@@ -173,7 +239,7 @@ export async function searchVocalBgmSites(query: string, maxResults: number = 10
       (lowerQuery.includes("conte") && site.url.includes("conte-de-fees")) ||
       (lowerQuery.includes("tomozo") && site.url.includes("tomozo"));
 
-    if (isMatched && !allResults.some(r => r.url.includes(site.url))) {
+    if (isMatched) {
       allResults.push({
         title: `[명소 추천] ${site.name}`,
         url: site.vocalCategoryUrl || site.url,
@@ -184,27 +250,43 @@ export async function searchVocalBgmSites(query: string, maxResults: number = 10
     }
   }
 
-  // 3. Piapro 및 DOVA 실시간 플랫폼 검색 보강 (결과가 부족하거나 관련 키워드일 때)
-  if (allResults.length < maxResults) {
-    if (lowerQuery.includes("ミク") || lowerQuery.includes("ボカロ") || lowerQuery.includes("初音")) {
-      const piaproResults = await searchPiapro("ミク", 3);
-      allResults.push(...piaproResults);
-    }
-    const dovaResults = await searchDova(query, 3);
-    allResults.push(...dovaResults);
+  if (piaproRes.status === "fulfilled") {
+    allResults.push(...piaproRes.value);
+  } else if (shouldSearchPiapro) {
+    warnings.push(`Piapro 검색 실패: ${piaproRes.reason?.message || String(piaproRes.reason)}`);
   }
 
-  // 중복 URL 필터링 후 반환
+  if (dovaRes.status === "fulfilled") {
+    allResults.push(...dovaRes.value);
+  } else {
+    warnings.push(`OpenTracks(DOVA) 검색 실패: ${dovaRes.reason?.message || String(dovaRes.reason)}`);
+  }
+
+  // URL 정규화 기준 중복 제거
   const uniqueResults: SearchSiteResult[] = [];
-  const seenUrls = new Set<string>();
+  const seenKeys = new Set<string>();
 
   for (const item of allResults) {
-    const cleanUrl = item.url.split("#")[0];
-    if (!seenUrls.has(cleanUrl)) {
-      seenUrls.add(cleanUrl);
+    const key = normalizeUrlKey(item.url);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
       uniqueResults.push(item);
     }
   }
 
-  return uniqueResults.slice(0, maxResults);
+  const responseData: SearchVocalResponse = {
+    results: uniqueResults.slice(0, cleanLimit),
+    warnings,
+    cached: false
+  };
+
+  if (responseData.results.length > 0) {
+    setBoundedCache(cacheKey, responseData);
+  }
+  return responseData;
+}
+
+export async function searchVocalBgmSites(query: string, maxResults: number = 10): Promise<SearchSiteResult[]> {
+  const res = await searchVocalBgmSitesWithMeta(query, maxResults);
+  return res.results;
 }

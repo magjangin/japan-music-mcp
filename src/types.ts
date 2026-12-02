@@ -20,6 +20,12 @@ export interface SearchSiteResult {
   vocalKeywordsMatched: string[];
 }
 
+export interface SearchVocalResponse {
+  results: SearchSiteResult[];
+  warnings: string[];
+  cached?: boolean;
+}
+
 export interface SiteInspectionResult {
   url: string;
   pageTitle: string;
@@ -30,4 +36,5 @@ export interface SiteInspectionResult {
   audioLinks: string[];
   summary: string;
   recommendation: string;
+  error?: string;
 }

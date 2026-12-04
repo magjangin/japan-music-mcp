@@ -311,13 +311,3 @@ export async function searchVocalBgmSitesWithMeta(
   }
   return applyPostFilter(uniqueResults, warnings, false);
 }
-
-export async function searchVocalBgmSites(
-  query: string,
-  maxResults: number = 10,
-  excludeOwned: boolean = true,
-  libraryDir?: string
-): Promise<SearchSiteResult[]> {
-  const res = await searchVocalBgmSitesWithMeta(query, maxResults, excludeOwned, libraryDir);
-  return res.results;
-}

@@ -5,6 +5,7 @@
 
 ## 핵심 스택 및 빌드
 - **런타임:** TypeScript + Node.js ESM (`@modelcontextprotocol/sdk`, `axios`, `cheerio`, `zod`).
+- **외부 API / HTTP:** 공식 유료 API 없이 `search.ts`·`inspect.ts`에서 `axios`로 Yahoo! Japan, Piapro, OpenTracks 검색 및 대상 BGM 사이트 HTML을 직접 조회·파싱한다.
 - **빌드 명령:** `npm run build` (`tsc` → `dist/index.js`). Antigravity/Claude Code는 `dist/index.js`를 실행하므로 `src/` 수정 후 반드시 빌드해야 한다.
 
 ## 상시 불변식 & 설계 의도

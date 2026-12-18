@@ -1,24 +1,47 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
+import iconv from "iconv-lite";
 import { SiteInspectionResult } from "./types.js";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
+const AUDIO_CONTENT_TYPE_REGEX = /^audio\/|^application\/octet-stream/i;
+const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|m4a)(\?.*)?$/i;
+
+function isPrivateIpv4(a: number, b: number): boolean {
+  if (a === 127 || a === 10 || a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
 
 function isPrivateOrLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!h) return true;
-  if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || h === "::1" || h === "0.0.0.0") {
+  if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || h === "::1" || h === "::" || h === "0.0.0.0") {
     return true;
   }
   if (/^fc00:|^fd[0-9a-f]{2}:|^fe80:/i.test(h)) return true;
 
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or normalized ::ffff:7f00:1)
+  if (h.startsWith("::ffff:")) {
+    const mapped = h.slice(7);
+    const mappedDotted = mapped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (mappedDotted) {
+      return isPrivateIpv4(Number(mappedDotted[1]), Number(mappedDotted[2]));
+    }
+    const mappedHex = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff);
+    }
+  }
+
   const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-    if (a === 127 || a === 10 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
+    return isPrivateIpv4(Number(ipv4[1]), Number(ipv4[2]));
   }
   return false;
 }
@@ -37,6 +60,52 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
     throw new Error(`로컬/사설 네트워크 주소는 검사할 수 없습니다: ${parsed.hostname}`);
   }
   return parsed;
+}
+
+function normalizeCharset(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^["']|["']$/g, "").toLowerCase();
+  if (!cleaned) return null;
+  if (cleaned === "shift_jis" || cleaned === "sjis" || cleaned === "x-sjis" || cleaned === "cp932" || cleaned === "windows-31j") {
+    return "shift_jis";
+  }
+  if (cleaned === "euc-jp" || cleaned === "eucjp") {
+    return "euc-jp";
+  }
+  if (cleaned === "iso-2022-jp") {
+    return "iso-2022-jp";
+  }
+  if (cleaned === "utf8" || cleaned === "utf-8") {
+    return "utf-8";
+  }
+  return iconv.encodingExists(cleaned) ? cleaned : null;
+}
+
+export function decodeHtmlBuffer(data: unknown, contentTypeHeader?: string): string {
+  if (typeof data === "string") return data;
+  const buf = Buffer.isBuffer(data)
+    ? data
+    : data instanceof ArrayBuffer
+      ? Buffer.from(data)
+      : ArrayBuffer.isView(data)
+        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+        : Buffer.from(String(data ?? ""), "utf-8");
+
+  const headerMatch = contentTypeHeader?.match(/charset\s*=\s*([^\s;]+)/i);
+  let charset = normalizeCharset(headerMatch?.[1]);
+
+  if (!charset) {
+    // HTML 앞부분(ASCII 범위)에서 meta charset 탐지
+    const headAscii = buf.subarray(0, 4096).toString("latin1");
+    const metaMatch = headAscii.match(/<meta[^>]+charset\s*=\s*["']?([a-zA-Z0-9_-]+)/i);
+    charset = normalizeCharset(metaMatch?.[1]);
+  }
+
+  try {
+    return iconv.decode(buf, charset || "utf-8");
+  } catch {
+    return buf.toString("utf-8");
+  }
 }
 
 /**
@@ -72,20 +141,46 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
         "Accept-Language": "ja,ko;q=0.9,en;q=0.8"
       },
       timeout: 10000,
-      maxRedirects: 5
+      maxRedirects: 5,
+      maxContentLength: MAX_HTML_BYTES,
+      responseType: "arraybuffer",
+      beforeRedirect: (options) => {
+        const redirectHref = (options as { href?: string }).href;
+        if (redirectHref) {
+          assertPublicHttpUrl(redirectHref);
+        } else if (options.hostname) {
+          const protocol = options.protocol || "https:";
+          assertPublicHttpUrl(`${protocol}//${options.hostname}${options.path || "/"}`);
+        }
+      }
     });
 
-    const $ = cheerio.load(response.data);
+    const contentType = String(response.headers?.["content-type"] || "");
+    if (AUDIO_CONTENT_TYPE_REGEX.test(contentType)) {
+      result.pageTitle = targetUrl;
+      result.audioLinks.push(targetUrl);
+      result.summary = `직접 오디오 리소스(${contentType})로 확인되었습니다. HTML 페이지 분석은 건너뛰었습니다.`;
+      result.recommendation = "곡 상세 페이지 URL을 입력하면 라이선스 및 크레딧 조건을 함께 분석할 수 있습니다.";
+      return result;
+    }
+
+    const html = decodeHtmlBuffer(response.data, contentType);
+    const $ = cheerio.load(html);
     $("script, style, noscript").remove();
     result.pageTitle = $("title").text().trim() || $("h1").first().text().trim();
 
     // 1. 오디오 링크 수집 (<audio src>, <source src>, a[href$=".mp3" / ".wav"])
+    const seenAudioLinks = new Set<string>();
     $("audio, source, a").each((_, el) => {
+      if (result.audioLinks.length >= 5) return false;
       const src = $(el).attr("src") || $(el).attr("href") || "";
-      if (src.match(/\.(mp3|wav|ogg|m4a)(\?.*)?$/i)) {
+      if (AUDIO_EXT_REGEX.test(src)) {
         try {
-          const absoluteUrl = new URL(src, targetUrl).href;
-          if (!result.audioLinks.includes(absoluteUrl) && result.audioLinks.length < 5) {
+          const parsedAudio = new URL(src, targetUrl);
+          if (parsedAudio.protocol !== "http:" && parsedAudio.protocol !== "https:") return;
+          const absoluteUrl = parsedAudio.href;
+          if (!seenAudioLinks.has(absoluteUrl)) {
+            seenAudioLinks.add(absoluteUrl);
             result.audioLinks.push(absoluteUrl);
           }
         } catch {}

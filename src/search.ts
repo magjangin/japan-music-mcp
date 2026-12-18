@@ -1,14 +1,24 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { JAPAN_VOCAL_BGM_SITES } from "./catalog.js";
+import { decodeHtmlBuffer } from "./inspect.js";
 import { filterOwnedItems, scanOwnedLibrary } from "./localLibrary.js";
 import { SearchSiteResult, SearchVocalResponse } from "./types.js";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const MAX_SEARCH_HTML_BYTES = 3 * 1024 * 1024;
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 50;
 const searchCache = new Map<string, { fetchedAt: number; data: SearchVocalResponse }>();
+
+const PLATFORM_HOSTS = JAPAN_VOCAL_BGM_SITES.flatMap(site => {
+  try {
+    return [{ host: new URL(site.url).hostname.toLowerCase().replace(/^www\./, ""), site }];
+  } catch {
+    return [];
+  }
+});
 
 function setBoundedCache(key: string, value: SearchVocalResponse) {
   if (searchCache.has(key)) {
@@ -44,13 +54,16 @@ function normalizeUrlKey(rawUrl: string): string {
 }
 
 function matchKnownPlatform(href: string) {
-  return JAPAN_VOCAL_BGM_SITES.find(site => {
-    try {
-      const host = new URL(site.url).hostname.replace(/^www\./, "");
-      return href.toLowerCase().includes(host);
-    } catch {
-      return false;
-    }
+  const lower = href.toLowerCase();
+  return PLATFORM_HOSTS.find(({ host }) => lower.includes(host))?.site;
+}
+
+function isIgnoredUrl(parsed: URL): boolean {
+  const host = parsed.hostname.toLowerCase();
+  const full = `${host}${parsed.pathname.toLowerCase()}`;
+  return IGNORED_DOMAINS.some(d => {
+    if (d.includes("/")) return full.includes(d);
+    return host === d || host.endsWith(`.${d}`);
   });
 }
 
@@ -80,14 +93,23 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
       "User-Agent": DEFAULT_USER_AGENT,
       "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8"
     },
-    timeout: 10000
+    timeout: 10000,
+    maxContentLength: MAX_SEARCH_HTML_BYTES,
+    responseType: "arraybuffer"
   });
 
-  const $ = cheerio.load(res.data);
+  const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
+  const $ = cheerio.load(html);
 
   const pushCard = (href: string, titleText: string, snippetText: string) => {
     if (results.length >= limit) return;
-    if (!href.startsWith("http") || IGNORED_DOMAINS.some(d => href.includes(d))) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(href);
+    } catch {
+      return;
+    }
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || isIgnoredUrl(parsed)) return;
     const cleanTitle = titleText.split("https:")[0].split("http:")[0].trim();
     if (cleanTitle.length <= 3) return;
 
@@ -138,25 +160,33 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
  */
 async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
   const results: SearchSiteResult[] = [];
+  const seenUrls = new Set<string>();
   const url = `https://piapro.jp/content_list/?view=audio&keyword=${encodeURIComponent(keyword)}`;
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
-    timeout: 8000
+    timeout: 8000,
+    maxContentLength: MAX_SEARCH_HTML_BYTES,
+    responseType: "arraybuffer"
   });
-  const $ = cheerio.load(res.data);
+  const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
+  const $ = cheerio.load(html);
 
   $("a[href*='/t/']").each((_, el) => {
     if (results.length >= limit) return false;
     const title = $(el).text().trim();
     const href = $(el).attr("href");
-    if (title && href && !results.some(r => r.url.endsWith(href))) {
-      results.push({
-        title: `[Piapro 보컬로이드] ${title}`,
-        url: new URL(href, "https://piapro.jp").href,
-        snippet: `크립톤 piapro 공식 플랫폼 음원('${keyword}' 검색). 하츠네 미쿠/보컬로이드 보컬 또는 오프보컬 트랙.`,
-        detectedSite: "ピアプロ (piapro)",
-        vocalKeywordsMatched: ["初音ミク", "ボカロ", "piapro", "vocaloid"]
-      });
+    if (title && href) {
+      const fullUrl = new URL(href, "https://piapro.jp").href;
+      if (!seenUrls.has(fullUrl)) {
+        seenUrls.add(fullUrl);
+        results.push({
+          title: `[Piapro 보컬로이드] ${title}`,
+          url: fullUrl,
+          snippet: `크립톤 piapro 공식 플랫폼 음원('${keyword}' 검색). 하츠네 미쿠/보컬로이드 보컬 또는 오프보컬 트랙.`,
+          detectedSite: "ピアプロ (piapro)",
+          vocalKeywordsMatched: ["初音ミク", "ボカロ", "piapro", "vocaloid"]
+        });
+      }
     }
   });
   return results;
@@ -167,20 +197,25 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
  */
 async function searchDova(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
   const collected: Array<SearchSiteResult & { score: number }> = [];
+  const seenUrls = new Set<string>();
   const tokens = keyword.toLowerCase().split(/\s+/).filter(t => t.length >= 2);
   const url = `https://opentracks.com/bgm?vocal=1`;
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
-    timeout: 8000
+    timeout: 8000,
+    maxContentLength: MAX_SEARCH_HTML_BYTES,
+    responseType: "arraybuffer"
   });
-  const $ = cheerio.load(res.data);
+  const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
+  const $ = cheerio.load(html);
 
   $("a[href*='/bgm/detail/']").each((_, el) => {
     const title = $(el).text().trim();
     const href = $(el).attr("href");
     if (title && href) {
       const fullUrl = new URL(href, "https://opentracks.com").href;
-      if (!collected.some(r => r.url === fullUrl)) {
+      if (!seenUrls.has(fullUrl)) {
+        seenUrls.add(fullUrl);
         const lower = title.toLowerCase();
         const score = tokens.reduce((acc, tk) => acc + (lower.includes(tk) ? 1 : 0), 0);
         collected.push({

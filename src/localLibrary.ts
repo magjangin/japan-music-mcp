@@ -1,15 +1,17 @@
 import { existsSync, readdirSync } from "node:fs";
-import { basename, extname, join, relative } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 
 export const DEFAULT_ROYALTY_FREE_LIBRARY_DIR =
   process.env.ROYALTY_FREE_LIBRARY_DIR || "H:\\유튜브 곡 모음\\음악원본 저작권 X";
 
 const CACHE_TTL_MS = 60 * 1000;
+const MAX_LIBRARY_CACHE_ENTRIES = 20;
 const AUDIO_EXT_REGEX = /\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i;
 const CJK_KANA_HANGUL_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
 
 const IGNORED_FOLDERS = new Set([
   "dova-syndrome",
+  "dovasyndrome",
   "dova",
   "마왕혼",
   "maou",
@@ -160,6 +162,16 @@ const QUERY_ALIAS_GROUPS: string[][] = [
 
 const libraryCache = new Map<string, { scannedAt: number; index: OwnedLibraryIndex }>();
 
+function setLibraryCache(key: string, index: OwnedLibraryIndex) {
+  if (libraryCache.has(key)) {
+    libraryCache.delete(key);
+  } else if (libraryCache.size >= MAX_LIBRARY_CACHE_ENTRIES) {
+    const oldest = libraryCache.keys().next().value;
+    if (oldest !== undefined) libraryCache.delete(oldest);
+  }
+  libraryCache.set(key, { scannedAt: Date.now(), index });
+}
+
 function stripNoiseAndNormalize(input: string): string {
   let s = input.normalize("NFKC");
   // 파이프 뒤 메타정보 제거 (예: "| NCS - Copyright Free Music")
@@ -213,7 +225,7 @@ export function extractComparableKeys(rawName: string): string[] {
 }
 
 export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
-  const dir = (customDir && customDir.trim()) || DEFAULT_ROYALTY_FREE_LIBRARY_DIR;
+  const dir = resolve((customDir && customDir.trim()) || DEFAULT_ROYALTY_FREE_LIBRARY_DIR);
   const cacheKey = dir.toLowerCase();
   const cached = libraryCache.get(cacheKey);
   if (cached && Date.now() - cached.scannedAt < CACHE_TTL_MS) {
@@ -231,7 +243,7 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
   };
 
   if (!existsSync(dir)) {
-    libraryCache.set(cacheKey, { scannedAt: Date.now(), index });
+    setLibraryCache(cacheKey, index);
     return index;
   }
 
@@ -286,7 +298,7 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
     }
   }
 
-  libraryCache.set(cacheKey, { scannedAt: Date.now(), index });
+  setLibraryCache(cacheKey, index);
   return index;
 }
 
@@ -326,6 +338,7 @@ export function findOwnedMatch(
 function extractExpandedQueryTerms(query?: string): string[] {
   if (!query) return [];
   const rawTokens = query
+    .normalize("NFKC")
     .trim()
     .split(/[\s/|,+、・()[\]{}「」『』【】]+/)
     .map(t => t.trim())

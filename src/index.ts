@@ -9,7 +9,7 @@ import { searchVocalBgmSitesWithMeta } from "./search.js";
 // MCP 서버 초기화
 const server = new McpServer({
   name: "japan-vocal-bgm-mcp",
-  version: "1.2.2"
+  version: "1.2.3"
 });
 
 // 도구 1: 보컬 BGM 사이트 실시간 검색

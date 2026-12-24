@@ -1,6 +1,6 @@
 # japan-vocal-bgm-mcp — 에이전트 진입점 (AGENTS.md)
 
-> 최종 갱신: 2026-12-19 (v1.2.2) | MCP 서버명: `japan-music-mcp`
+> 최종 갱신: 2026-12-24 (v1.2.3) | MCP 서버명: `japan-music-mcp`
 > 일본 보컬·보컬로이드 프리 BGM 사이트 검색(Yahoo! Japan + Piapro + OpenTracks 병렬) 및 라이선스·오디오 링크 분석 MCP 서버. 게임 모드가 아니므로 Build ID/DepotDownloader/`.acf`/Mono·Il2Cpp 백엔드는 해당 없음.
 
 ## 핵심 스택 및 빌드
@@ -20,3 +20,7 @@ npm run build
 npm test
 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | node "H:\source\repos\japan-vocal-bgm-mcp\dist\index.js"
 ```
+
+## 남아 있는 `npm audit` 경고 (2026-12-24)
+- `npm audit`에 남는 9건은 모두 `cheerio` 1.2.0(최신)이 끌어오는 `parse5`·`domutils`·`css-what`에서 나온다. 아주 깊게 중첩된 HTML을 읽으면 느려진다는 내용이라, 받는 응답 크기를 3~5MB로 막아 둔 이 서버에는 영향이 작다.
+- `overrides`로 메이저 버전을 억지로 올리면 `cheerio`가 깨질 수 있어 두었다. `cheerio` 새 버전이 나오면 그때 `npm audit fix`로 올린다.

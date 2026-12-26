@@ -9,7 +9,7 @@ const AUDIO_CONTENT_TYPE_REGEX = /^audio\/|^application\/octet-stream/i;
 const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|m4a)(\?.*)?$/i;
 
 function isPrivateIpv4(a: number, b: number): boolean {
-  if (a === 127 || a === 10 || a === 0) return true;
+  if (a === 127 || a === 10 || a === 0 || a >= 224) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
@@ -55,6 +55,9 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`허용되지 않는 URL 프로토콜입니다: ${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("자격 증명(user:pass@)이 포함된 URL은 허용되지 않습니다.");
   }
   if (isPrivateOrLoopbackHost(parsed.hostname)) {
     throw new Error(`로컬/사설 네트워크 주소는 검사할 수 없습니다: ${parsed.hostname}`);
@@ -148,9 +151,13 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
         const redirectHref = (options as { href?: string }).href;
         if (redirectHref) {
           assertPublicHttpUrl(redirectHref);
-        } else if (options.hostname) {
+        } else {
+          const targetHost = options.hostname || options.host;
+          if (!targetHost) {
+            throw new Error("리다이렉트 대상 호스트를 확인할 수 없습니다.");
+          }
           const protocol = options.protocol || "https:";
-          assertPublicHttpUrl(`${protocol}//${options.hostname}${options.path || "/"}`);
+          assertPublicHttpUrl(`${protocol}//${targetHost}${options.path || "/"}`);
         }
       }
     });

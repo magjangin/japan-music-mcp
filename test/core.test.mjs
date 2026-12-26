@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import iconv from "iconv-lite";
 import { assertPublicHttpUrl, decodeHtmlBuffer } from "../dist/inspect.js";
-import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries } from "../dist/localLibrary.js";
+import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries, scanOwnedLibrary } from "../dist/localLibrary.js";
 
 test("assertPublicHttpUrl allows public http/https URLs", () => {
   assert.equal(assertPublicHttpUrl("https://opentracks.com/bgm?vocal=1").hostname, "opentracks.com");
@@ -23,6 +23,8 @@ test("assertPublicHttpUrl blocks private, loopback, CGNAT, and IPv4-mapped IPv6 
     "http://[::1]/",
     "http://[::ffff:127.0.0.1]/",
     "http://[::ffff:10.0.0.1]/",
+    "http://224.0.0.1/",
+    "http://user:pass@opentracks.com/",
     "file:///C:/Windows/System32/drivers/etc/hosts"
   ];
   for (const url of blocked) {
@@ -70,4 +72,19 @@ test("localLibrary key extraction and matching handle NFKC and noise", () => {
   const related = findRelatedOwnedEntries(index, "ｍｉｋｕ ＢＧＭ", 10);
   assert.equal(related.count, 1);
   assert.deepEqual(related.names, ["初音ミク/星屑シンフォニー.mp3"]);
+});
+
+test("scanOwnedLibrary rejects UNC, device paths, null bytes, and Windows reserved names", () => {
+  const unsafe = [
+    "\\\\evil\\share\\music",
+    "//evil/share",
+    "\\\\?\\C:\\temp",
+    "CON",
+    "C:\\tmp\\NUL.txt",
+    "C:\\bad\0dir"
+  ];
+  for (const dir of unsafe) {
+    const res = scanOwnedLibrary(dir);
+    assert.equal(res.scanned, false, `should reject ${dir}`);
+  }
 });

@@ -246,6 +246,14 @@ export async function searchVocalBgmSitesWithMeta(
   const cleanLimit = Math.max(1, Math.min(Math.trunc(maxResults) || 10, 20));
   const cleanQuery = String(query || "").trim();
 
+  if (!cleanQuery) {
+    return {
+      results: [],
+      warnings: ["검색 키워드가 비어 있습니다."],
+      cached: false
+    };
+  }
+
   if (excludeOwned) {
     scanOwnedLibrary(libraryDir);
   }

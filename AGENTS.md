@@ -1,6 +1,6 @@
 # japan-vocal-bgm-mcp — 에이전트 진입점 (AGENTS.md)
 
-> 최종 갱신: 2026-12-24 (v1.2.3) | MCP 서버명: `japan-music-mcp`
+> 최종 갱신: 2026-12-26 (v1.2.4) | MCP 서버명: `japan-music-mcp`
 > 일본 보컬·보컬로이드 프리 BGM 사이트 검색(Yahoo! Japan + Piapro + OpenTracks 병렬) 및 라이선스·오디오 링크 분석 MCP 서버. 게임 모드가 아니므로 Build ID/DepotDownloader/`.acf`/Mono·Il2Cpp 백엔드는 해당 없음.
 
 ## 핵심 스택 및 빌드

@@ -5,5 +5,12 @@ dist/
 *.bak
 .env
 .env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*cookies*
+*.sqlite
+*.db
 Thumbs.db
 .DS_Store

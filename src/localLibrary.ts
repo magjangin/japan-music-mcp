@@ -224,18 +224,23 @@ export function extractComparableKeys(rawName: string): string[] {
   return Array.from(keys);
 }
 
-const WINDOWS_RESERVED_NAME_REGEX = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
-const UNC_OR_DEVICE_PATH_REGEX = /^(\\\\|\/\/|\\\\[.?]\\)/;
+const WINDOWS_RESERVED_NAME_REGEX = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])[ ]*(\.|$)/i;
+const UNC_OR_DEVICE_PATH_REGEX = /^(\\\\|\/\/|\\\?\?\\)/;
+const MAX_WALK_DEPTH = 20;
 
 export function isUnsafeLibraryDir(rawDir: string): boolean {
-  if (!rawDir || rawDir.includes("\0") || UNC_OR_DEVICE_PATH_REGEX.test(rawDir)) {
+  const trimmed = rawDir.trim();
+  if (!trimmed || trimmed.includes("\0") || UNC_OR_DEVICE_PATH_REGEX.test(trimmed)) {
     return true;
   }
-  const segments = rawDir.split(/[\\/]+/).filter(Boolean);
+  const segments = trimmed.split(/[\\/]+/).filter(Boolean);
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
     if (i === 0 && /^[a-z]:$/i.test(seg)) continue;
-    if (WINDOWS_RESERVED_NAME_REGEX.test(seg)) return true;
+    // 비-드라이브 세그먼트 내 콜론(NTFS ADS/드라이브 상대경로 우회) 차단
+    if (seg.includes(":")) return true;
+    const cleaned = seg.replace(/[. ]+$/, "");
+    if (WINDOWS_RESERVED_NAME_REGEX.test(cleaned)) return true;
   }
   return false;
 }
@@ -273,6 +278,7 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
   index.scanned = true;
 
   const walk = (currentDir: string, depth: number) => {
+    if (depth > MAX_WALK_DEPTH) return;
     let dirents;
     try {
       dirents = readdirSync(currentDir, { withFileTypes: true });
@@ -413,7 +419,7 @@ export function findRelatedOwnedEntries(
     return a.relativePath.localeCompare(b.relativePath, "ko");
   });
 
-  const cleanLimit = Math.max(0, limit);
+  const cleanLimit = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 30;
   return {
     count: matched.length,
     names: matched.slice(0, cleanLimit).map(e => e.relativePath)

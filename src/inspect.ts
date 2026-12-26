@@ -1,3 +1,6 @@
+import dns from "node:dns";
+import http from "node:http";
+import https from "node:https";
 import axios from "axios";
 import * as cheerio from "cheerio";
 import iconv from "iconv-lite";
@@ -8,7 +11,8 @@ const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const AUDIO_CONTENT_TYPE_REGEX = /^audio\/|^application\/octet-stream/i;
 const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|m4a)(\?.*)?$/i;
 
-function isPrivateIpv4(a: number, b: number): boolean {
+function isPrivateIpv4(a: number, b: number, c: number = 0, d: number = 0): boolean {
+  if ([a, b, c, d].some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
   if (a === 127 || a === 10 || a === 0 || a >= 224) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
@@ -17,31 +21,56 @@ function isPrivateIpv4(a: number, b: number): boolean {
   return false;
 }
 
-function isPrivateOrLoopbackHost(hostname: string): boolean {
+function isPrivateMappedIpv4(mapped: string): boolean {
+  const mappedDotted = mapped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (mappedDotted) {
+    return isPrivateIpv4(
+      Number(mappedDotted[1]),
+      Number(mappedDotted[2]),
+      Number(mappedDotted[3]),
+      Number(mappedDotted[4])
+    );
+  }
+  const mappedHex = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+  }
+  // 비정상/모호한 매핑 형식은 fail-closed로 차단
+  return true;
+}
+
+export function isPrivateOrLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!h) return true;
-  if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || h === "::1" || h === "::" || h === "0.0.0.0") {
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal") ||
+    h === "::1" ||
+    h === "::" ||
+    h === "0.0.0.0"
+  ) {
     return true;
   }
-  if (/^fc00:|^fd[0-9a-f]{2}:|^fe80:/i.test(h)) return true;
+  // IPv6 ULA(fc00::/7), link-local(fe80::/10), multicast(ff00::/8), local NAT64(64:ff9b:1::/48)
+  if (/^f[cd][0-9a-f]{2}:|^fe[89ab][0-9a-f]:|^ff[0-9a-f]{2}:|^64:ff9b:1:/i.test(h)) {
+    return true;
+  }
 
-  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or normalized ::ffff:7f00:1)
-  if (h.startsWith("::ffff:")) {
-    const mapped = h.slice(7);
-    const mappedDotted = mapped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (mappedDotted) {
-      return isPrivateIpv4(Number(mappedDotted[1]), Number(mappedDotted[2]));
-    }
-    const mappedHex = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (mappedHex) {
-      const hi = parseInt(mappedHex[1], 16);
-      return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff);
+  // IPv4-translated (::ffff:0:...), IPv4-mapped (::ffff:...), NAT64 (64:ff9b::...)
+  // ::ffff:0: 접두사를 ::ffff: 보다 먼저 검사해야 함
+  for (const prefix of ["::ffff:0:", "::ffff:", "64:ff9b::"]) {
+    if (h.startsWith(prefix)) {
+      return isPrivateMappedIpv4(h.slice(prefix.length));
     }
   }
 
   const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
-    return isPrivateIpv4(Number(ipv4[1]), Number(ipv4[2]));
+    return isPrivateIpv4(Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]), Number(ipv4[4]));
   }
   return false;
 }
@@ -64,6 +93,65 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
   }
   return parsed;
 }
+
+export function assertSafeRedirect(options: {
+  href?: string;
+  hostname?: string | null;
+  host?: string | null;
+  protocol?: string | null;
+  path?: string | null;
+  auth?: string | null;
+}): void {
+  if (options.auth) {
+    throw new Error("자격 증명(user:pass@)이 포함된 리다이렉트는 허용되지 않습니다.");
+  }
+  if (options.href) {
+    assertPublicHttpUrl(options.href);
+    return;
+  }
+  const targetHost = options.hostname || options.host;
+  if (!targetHost) {
+    throw new Error("리다이렉트 대상 호스트를 확인할 수 없습니다.");
+  }
+  const protocol = options.protocol || "https:";
+  const formattedHost = targetHost.includes(":") && !targetHost.startsWith("[") ? `[${targetHost}]` : targetHost;
+  assertPublicHttpUrl(`${protocol}//${formattedHost}${options.path || "/"}`);
+}
+
+function safeDnsLookup(
+  hostname: string,
+  options: dns.LookupOptions,
+  callback: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void
+): void {
+  if (isPrivateOrLoopbackHost(hostname)) {
+    callback(new Error(`로컬/사설 네트워크 주소는 검사할 수 없습니다: ${hostname}`), "");
+    return;
+  }
+  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) {
+      callback(err, "");
+      return;
+    }
+    if (!addresses || addresses.length === 0) {
+      callback(new Error(`호스트 DNS 해석 결과가 비어 있습니다: ${hostname}`), "");
+      return;
+    }
+    for (const entry of addresses) {
+      if (isPrivateOrLoopbackHost(entry.address)) {
+        callback(new Error(`로컬/사설 IP로 해석되는 호스트는 차단됩니다: ${hostname} (${entry.address})`), "");
+        return;
+      }
+    }
+    if (options.all) {
+      callback(null, addresses);
+    } else {
+      callback(null, addresses[0].address, addresses[0].family);
+    }
+  });
+}
+
+const safeHttpAgent = new http.Agent({ keepAlive: false, lookup: safeDnsLookup });
+const safeHttpsAgent = new https.Agent({ keepAlive: false, lookup: safeDnsLookup });
 
 function normalizeCharset(raw?: string | null): string | null {
   if (!raw) return null;
@@ -147,25 +235,16 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
       maxRedirects: 5,
       maxContentLength: MAX_HTML_BYTES,
       responseType: "arraybuffer",
-      beforeRedirect: (options) => {
-        const redirectHref = (options as { href?: string }).href;
-        if (redirectHref) {
-          assertPublicHttpUrl(redirectHref);
-        } else {
-          const targetHost = options.hostname || options.host;
-          if (!targetHost) {
-            throw new Error("리다이렉트 대상 호스트를 확인할 수 없습니다.");
-          }
-          const protocol = options.protocol || "https:";
-          assertPublicHttpUrl(`${protocol}//${targetHost}${options.path || "/"}`);
-        }
-      }
+      httpAgent: safeHttpAgent,
+      httpsAgent: safeHttpsAgent,
+      beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
     });
 
+    const finalUrl = (response.request as { res?: { responseUrl?: string } } | undefined)?.res?.responseUrl || targetUrl;
     const contentType = String(response.headers?.["content-type"] || "");
     if (AUDIO_CONTENT_TYPE_REGEX.test(contentType)) {
-      result.pageTitle = targetUrl;
-      result.audioLinks.push(targetUrl);
+      result.pageTitle = finalUrl;
+      result.audioLinks.push(finalUrl);
       result.summary = `직접 오디오 리소스(${contentType})로 확인되었습니다. HTML 페이지 분석은 건너뛰었습니다.`;
       result.recommendation = "곡 상세 페이지 URL을 입력하면 라이선스 및 크레딧 조건을 함께 분석할 수 있습니다.";
       return result;
@@ -183,7 +262,7 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
       const src = $(el).attr("src") || $(el).attr("href") || "";
       if (AUDIO_EXT_REGEX.test(src)) {
         try {
-          const parsedAudio = new URL(src, targetUrl);
+          const parsedAudio = new URL(src, finalUrl);
           if (parsedAudio.protocol !== "http:" && parsedAudio.protocol !== "https:") return;
           const absoluteUrl = parsedAudio.href;
           if (!seenAudioLinks.has(absoluteUrl)) {

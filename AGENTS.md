@@ -1,6 +1,6 @@
 # japan-vocal-bgm-mcp — 에이전트 진입점 (AGENTS.md)
 
-> 최종 갱신: 2026-12-26 (v1.2.4) | MCP 서버명: `japan-music-mcp`
+> 최종 갱신: 2026-12-26 (v1.2.5) | MCP 서버명: `japan-music-mcp`
 > 일본 보컬·보컬로이드 프리 BGM 사이트 검색(Yahoo! Japan + Piapro + OpenTracks 병렬) 및 라이선스·오디오 링크 분석 MCP 서버. 게임 모드가 아니므로 Build ID/DepotDownloader/`.acf`/Mono·Il2Cpp 백엔드는 해당 없음.
 
 ## 핵심 스택 및 빌드
@@ -9,10 +9,10 @@
 - **빌드 명령:** `npm run build` (`tsc` → `dist/index.js`). Antigravity/Claude Code는 `dist/index.js`를 실행하므로 `src/` 수정 후 반드시 빌드해야 한다.
 
 ## 상시 불변식 & 설계 의도
-1. **SSRF 방어 (`assertPublicHttpUrl`):** `inspect_bgm_site`는 `http(s)` 공개 주소만 허용하며 `localhost`, 루프백(`127.*`/`::1`/`::`), 사설 대역(`10.*`, `172.16-31.*`, `192.168.*`, `169.254.*`, `100.64-127.*`), IPv4-mapped IPv6(`::ffff:127.0.0.1`·`::ffff:7f00:1`)를 차단하고, `beforeRedirect` 훅으로 리다이렉트 대상도 재검증한다.
+1. **SSRF 방어 (`assertPublicHttpUrl`, `assertSafeRedirect`, `safeDnsLookup`):** `inspect_bgm_site`는 `http(s)` 공개 주소만 허용하며 `localhost`/`*.localhost`, 끝 점(`.`), 루프백(`127.*`/`::1`/`::`), 사설·멀티캐스트·링크로컬 대역(`10.*`, `172.16-31.*`, `192.168.*`, `169.254.*`, `100.64-127.*`, `224+`, `fc00::/7`, `fe80::/10`, `ff00::/8`, `64:ff9b:1::/48`), IPv4-mapped/translated/NAT64 IPv6(`::ffff:*`, `::ffff:0:*`, `64:ff9b::*`), 자격증명 URL(`user:pass@`)을 차단하고, `beforeRedirect` 훅(`auth` 필드 포함)과 `http/https.Agent` 커스텀 DNS `lookup`으로 리다이렉트·DNS 리바인딩까지 재검증한다(`keepAlive: false`).
 2. **인코딩·용량 방어 & 오탐 방지 (`inspect.ts`):** `responseType: "arraybuffer"` + `maxContentLength`(5MB) 및 `audio/*` 바이너리 조기 반환을 적용하고, `decodeHtmlBuffer`로 `Content-Type`/`<meta charset>` 기반 `iconv-lite` 디코딩을 수행한다. `$("script, style, noscript").remove()` 후 분석하며, `inst`는 단어 경계(`\binst\.?\b`)로 검사해 `instagram`/`install` 등 영단어 오탐을 방지한다. 정규식에는 `/g` 플래그를 쓰지 않는다.
-3. **병렬 검색 & 캐시 (`search.ts`):** Yahoo! Japan(`.sw-CardBase` 카드 파싱으로 실제 제목·스니펫 추출), Piapro(사용자 키워드 반영), OpenTracks(`opentracks.com`)를 `Promise.allSettled`로 병렬 실행하고 실패 소스는 `warnings`에 노출한다(5분 TTL, 최대 50건 캐시, 검색 HTML 최대 3MB). `PLATFORM_HOSTS`는 모듈 로드 시 사전 계산한다.
-4. **로컬 보유 음원 선조회 & 자동 제외 (`src/localLibrary.ts`, `excludeOwned: true` 기본값):** 검색 전 `ROYALTY_FREE_LIBRARY_DIR`(기본 `H:\유튜브 곡 모음\음악원본 저작권 X`)를 `path.resolve` 정규화 키 기반 60초 TTL·최대 20건 캐시로 스캔해 보유 곡/앨범을 제외한 결과와 `libraryScan`(`excludedItems`, NFKC 정규화 및 한/일/영 별칭 확장 기반 `relatedOwnedCount`/`relatedOwnedNames` 최대 30건, `displayInstruction`) 및 최상단 `agentDisplayNotice`를 반환한다.
+3. **병렬 검색 & 캐시 (`search.ts`):** Yahoo! Japan(`.sw-CardBase` 카드 파싱으로 실제 제목·스니펫 추출), Piapro(사용자 키워드 반영), OpenTracks(`opentracks.com`)를 `Promise.allSettled`로 병렬 실행하고 실패 소스는 `warnings`에 노출한다(5분 TTL, 최대 50건 캐시, 검색 HTML 최대 3MB, 리다이렉트 `assertSafeRedirect` 가드). `PLATFORM_HOSTS`는 모듈 로드 시 사전 계산하며 호스트명 정확 일치(끝 점 정규화 포함)로 오탐을 방지한다.
+4. **로컬 보유 음원 선조회 & 자동 제외 (`src/localLibrary.ts`, `excludeOwned: true` 기본값):** 검색 전 `ROYALTY_FREE_LIBRARY_DIR`(기본 `H:\유튜브 곡 모음\음악원본 저작권 X`)를 `path.resolve` 정규화 키 기반 60초 TTL·최대 20건 캐시로 스캔(UNC·`\??\`·널 바이트·ADS 콜론·`CONIN$`/`CONOUT$` 및 끝 점/공백 포함 Windows 예약 장치명 차단, 깊이 상한 20)해 보유 곡/앨범을 제외한 결과와 `libraryScan`(`excludedItems`, NFKC 정규화 및 한/일/영 별칭 확장 기반 `relatedOwnedCount`/`relatedOwnedNames` 최대 30건, `displayInstruction`) 및 최상단 `agentDisplayNotice`를 반환한다.
 
 ## 검증 명령
 ```powershell

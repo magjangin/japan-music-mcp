@@ -1,27 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import iconv from "iconv-lite";
-import { assertPublicHttpUrl, decodeHtmlBuffer } from "../dist/inspect.js";
-import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries, scanOwnedLibrary } from "../dist/localLibrary.js";
+import { assertPublicHttpUrl, assertSafeRedirect, decodeHtmlBuffer } from "../dist/inspect.js";
+import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries, isUnsafeLibraryDir, scanOwnedLibrary } from "../dist/localLibrary.js";
+import { isIgnoredUrl, matchKnownPlatform } from "../dist/search.js";
 
 test("assertPublicHttpUrl allows public http/https URLs", () => {
   assert.equal(assertPublicHttpUrl("https://opentracks.com/bgm?vocal=1").hostname, "opentracks.com");
   assert.equal(assertPublicHttpUrl("http://www.d-elf.com/free-bgm").hostname, "www.d-elf.com");
+  assert.equal(assertPublicHttpUrl("https://[2606:4700:4700::1111]/").hostname, "[2606:4700:4700::1111]");
+  assert.equal(assertPublicHttpUrl("http://[::ffff:8.8.8.8]/").hostname, "[::ffff:808:808]");
 });
 
 test("assertPublicHttpUrl blocks private, loopback, CGNAT, and IPv4-mapped IPv6 hosts", () => {
   const blocked = [
     "http://localhost:3000",
     "http://localhost./",
+    "http://foo.localhost/",
+    "http://foo.localhost./",
     "http://foo.local./",
     "http://127.0.0.1/admin",
+    "http://127.1/",
     "http://10.0.0.5/",
     "http://172.16.10.1/",
     "http://192.168.1.1/",
     "http://169.254.169.254/latest/meta-data/",
     "http://100.64.0.1/",
     "http://[::1]/",
+    "http://[fc01::1]/",
+    "http://[fd12:3456::1]/",
+    "http://[febf::1]/",
+    "http://[ff02::1]/",
+    "http://[64:ff9b:1::1]/",
+    "http://[64:ff9b::127.0.0.1]/",
     "http://[::ffff:127.0.0.1]/",
+    "http://[::ffff:0:127.0.0.1]/",
     "http://[::ffff:10.0.0.1]/",
     "http://224.0.0.1/",
     "http://user:pass@opentracks.com/",
@@ -30,6 +43,14 @@ test("assertPublicHttpUrl blocks private, loopback, CGNAT, and IPv4-mapped IPv6 
   for (const url of blocked) {
     assert.throws(() => assertPublicHttpUrl(url), `should block ${url}`);
   }
+});
+
+test("assertSafeRedirect blocks auth, private targets, and unbracketed IPv6 loopback", () => {
+  assert.throws(() => assertSafeRedirect({ href: "https://opentracks.com/", auth: "u:p" }));
+  assert.throws(() => assertSafeRedirect({ hostname: "::1", protocol: "http:", path: "/" }));
+  assert.throws(() => assertSafeRedirect({ hostname: "127.0.0.1", protocol: "http:", path: "/" }));
+  assert.throws(() => assertSafeRedirect({ href: "http://foo.localhost./admin" }));
+  assert.doesNotThrow(() => assertSafeRedirect({ href: "https://opentracks.com/bgm?vocal=1" }));
 });
 
 test("decodeHtmlBuffer decodes UTF-8, Shift_JIS header, and EUC-JP meta charset", () => {
@@ -72,19 +93,47 @@ test("localLibrary key extraction and matching handle NFKC and noise", () => {
   const related = findRelatedOwnedEntries(index, "ｍｉｋｕ ＢＧＭ", 10);
   assert.equal(related.count, 1);
   assert.deepEqual(related.names, ["初音ミク/星屑シンフォニー.mp3"]);
+
+  // NaN / Infinity / 음수 limit 방어
+  assert.deepEqual(findRelatedOwnedEntries(index, "ｍｉｋｕ", Number.NaN).names, ["初音ミク/星屑シンフォニー.mp3"]);
+  assert.deepEqual(findRelatedOwnedEntries(index, "ｍｉｋｕ", Number.POSITIVE_INFINITY).names, ["初音ミク/星屑シンフォニー.mp3"]);
+  assert.deepEqual(findRelatedOwnedEntries(index, "ｍｉｋｕ", -5).names, []);
 });
 
-test("scanOwnedLibrary rejects UNC, device paths, null bytes, and Windows reserved names", () => {
+test("scanOwnedLibrary rejects UNC, device paths, null bytes, ADS, and Windows reserved names", () => {
   const unsafe = [
     "\\\\evil\\share\\music",
+    "  \\\\evil\\share\\music",
     "//evil/share",
     "\\\\?\\C:\\temp",
+    "\\??\\C:\\temp",
     "CON",
+    "CON ",
+    "CONIN$",
+    "CONOUT$",
+    "COM1   ",
     "C:\\tmp\\NUL.txt",
+    "C:\\tmp\\NUL .txt",
+    "C:\\tmp\\CON:stream",
     "C:\\bad\0dir"
   ];
   for (const dir of unsafe) {
+    assert.equal(isUnsafeLibraryDir(dir), true, `isUnsafeLibraryDir should reject ${JSON.stringify(dir)}`);
     const res = scanOwnedLibrary(dir);
-    assert.equal(res.scanned, false, `should reject ${dir}`);
+    assert.equal(res.scanned, false, `scanOwnedLibrary should reject ${JSON.stringify(dir)}`);
   }
+  assert.equal(isUnsafeLibraryDir("H:\\유튜브 곡 모음\\음악원본 저작권 X"), false);
+  assert.equal(isUnsafeLibraryDir("C:\\music\\my.album"), false);
+});
+
+test("search host helpers match exact hostnames and strip trailing DNS dots", () => {
+  assert.equal(matchKnownPlatform("https://www.d-elf.com/free-bgm")?.url, "https://www.d-elf.com");
+  assert.equal(matchKnownPlatform("https://maou.audio./songs/")?.url, "https://maou.audio");
+  assert.equal(matchKnownPlatform("https://evil.example/redirect?from=maou.audio"), undefined);
+  assert.equal(matchKnownPlatform("https://notmaou.audio/songs"), undefined);
+
+  assert.equal(isIgnoredUrl(new URL("https://yahoo.co.jp./search?p=bgm")), true);
+  assert.equal(isIgnoredUrl(new URL("https://www.youtube.com/watch?v=abc")), true);
+  assert.equal(isIgnoredUrl(new URL("https://evil.example/youtube.com/watch?v=abc")), false);
+  assert.equal(isIgnoredUrl(new URL("https://opentracks.com/bgm?vocal=1")), false);
 });

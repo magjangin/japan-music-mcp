@@ -1,7 +1,7 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { JAPAN_VOCAL_BGM_SITES } from "./catalog.js";
-import { decodeHtmlBuffer } from "./inspect.js";
+import { assertSafeRedirect, decodeHtmlBuffer } from "./inspect.js";
 import { filterOwnedItems, scanOwnedLibrary } from "./localLibrary.js";
 import { SearchSiteResult, SearchVocalResponse } from "./types.js";
 
@@ -53,16 +53,25 @@ function normalizeUrlKey(rawUrl: string): string {
   }
 }
 
-function matchKnownPlatform(href: string) {
-  const lower = href.toLowerCase();
-  return PLATFORM_HOSTS.find(({ host }) => lower.includes(host))?.site;
+export function matchKnownPlatform(href: string) {
+  try {
+    const parsedHost = new URL(href).hostname.toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
+    return PLATFORM_HOSTS.find(({ host }) => parsedHost === host || parsedHost.endsWith(`.${host}`))?.site;
+  } catch {
+    return undefined;
+  }
 }
 
-function isIgnoredUrl(parsed: URL): boolean {
-  const host = parsed.hostname.toLowerCase();
-  const full = `${host}${parsed.pathname.toLowerCase()}`;
+export function isIgnoredUrl(parsed: URL): boolean {
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const path = parsed.pathname.toLowerCase();
   return IGNORED_DOMAINS.some(d => {
-    if (d.includes("/")) return full.includes(d);
+    const slashIdx = d.indexOf("/");
+    if (slashIdx !== -1) {
+      const dHost = d.slice(0, slashIdx);
+      const dPath = d.slice(slashIdx);
+      return (host === dHost || host.endsWith(`.${dHost}`)) && path.startsWith(dPath);
+    }
     return host === d || host.endsWith(`.${d}`);
   });
 }
@@ -94,8 +103,10 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
       "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8"
     },
     timeout: 10000,
+    maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
-    responseType: "arraybuffer"
+    responseType: "arraybuffer",
+    beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
 
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
@@ -165,8 +176,10 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
     timeout: 8000,
+    maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
-    responseType: "arraybuffer"
+    responseType: "arraybuffer",
+    beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
   const $ = cheerio.load(html);
@@ -176,7 +189,14 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
     const title = $(el).text().trim();
     const href = $(el).attr("href");
     if (title && href) {
-      const fullUrl = new URL(href, "https://piapro.jp").href;
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(href, "https://piapro.jp");
+      } catch {
+        return;
+      }
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return;
+      const fullUrl = parsedUrl.href;
       if (!seenUrls.has(fullUrl)) {
         seenUrls.add(fullUrl);
         results.push({
@@ -203,8 +223,10 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
     timeout: 8000,
+    maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
-    responseType: "arraybuffer"
+    responseType: "arraybuffer",
+    beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
   const $ = cheerio.load(html);
@@ -213,7 +235,14 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
     const title = $(el).text().trim();
     const href = $(el).attr("href");
     if (title && href) {
-      const fullUrl = new URL(href, "https://opentracks.com").href;
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(href, "https://opentracks.com");
+      } catch {
+        return;
+      }
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return;
+      const fullUrl = parsedUrl.href;
       if (!seenUrls.has(fullUrl)) {
         seenUrls.add(fullUrl);
         const lower = title.toLowerCase();
@@ -243,7 +272,7 @@ export async function searchVocalBgmSitesWithMeta(
   excludeOwned: boolean = true,
   libraryDir?: string
 ): Promise<SearchVocalResponse> {
-  const cleanLimit = Math.max(1, Math.min(Math.trunc(maxResults) || 10, 20));
+  const cleanLimit = Number.isFinite(maxResults) ? Math.max(1, Math.min(Math.trunc(maxResults) || 10, 20)) : 10;
   const cleanQuery = String(query || "").trim();
 
   if (!cleanQuery) {

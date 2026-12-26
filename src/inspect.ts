@@ -18,7 +18,7 @@ function isPrivateIpv4(a: number, b: number): boolean {
 }
 
 function isPrivateOrLoopbackHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!h) return true;
   if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal") || h === "::1" || h === "::" || h === "0.0.0.0") {
     return true;

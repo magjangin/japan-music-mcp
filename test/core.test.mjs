@@ -12,6 +12,8 @@ test("assertPublicHttpUrl allows public http/https URLs", () => {
 test("assertPublicHttpUrl blocks private, loopback, CGNAT, and IPv4-mapped IPv6 hosts", () => {
   const blocked = [
     "http://localhost:3000",
+    "http://localhost./",
+    "http://foo.local./",
     "http://127.0.0.1/admin",
     "http://10.0.0.5/",
     "http://172.16.10.1/",

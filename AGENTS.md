@@ -1,12 +1,12 @@
 # japan-vocal-bgm-mcp — 에이전트 진입점 (AGENTS.md)
 
-> 최종 갱신: 2026-12-27 (v1.2.6) | MCP 서버명: `japan-music-mcp`
+> 최종 갱신: 2026-12-28 (v1.2.7) | MCP 서버명: `japan-music-mcp`
 > 일본 보컬·보컬로이드 프리 BGM 사이트 검색(Yahoo! Japan + Piapro + OpenTracks 병렬) 및 라이선스·오디오 링크 분석 MCP 서버. 게임 모드가 아니므로 Build ID/DepotDownloader/`.acf`/Mono·Il2Cpp 백엔드는 해당 없음.
 
 ## 핵심 스택 및 빌드
 - **런타임:** TypeScript + Node.js ESM (`@modelcontextprotocol/sdk`, `axios`, `cheerio`, `iconv-lite`, `zod`).
 - **외부 API / HTTP:** 공식 유료 API 없이 `search.ts`·`inspect.ts`에서 `axios`로 Yahoo! Japan, Piapro, OpenTracks 검색 및 대상 BGM 사이트 HTML을 직접 조회·파싱한다. (`iconv-lite` 기반 Shift_JIS/EUC-JP/ISO-2022-JP 자동 디코딩 지원)
-- **빌드 명령:** `npm run build` (`tsc` → `dist/index.js`). Antigravity/Claude Code는 `dist/index.js`를 실행하므로 `src/` 수정 후 반드시 빌드해야 한다.
+- **빌드 명령:** `npm run build` (`tsc` 뒤 `scripts/bundle.mjs`가 의존성까지 묶어 `dist/index.js` 하나로 만든다. 묶지 않으면 H 드라이브에서 처음 켤 때 40초가 걸려 연결 제한 시간을 넘긴다). Antigravity/Claude Code는 `dist/index.js`를 실행하므로 `src/` 수정 후 반드시 빌드해야 한다.
 
 ## 상시 불변식 & 설계 의도
 1. **SSRF 방어 (`assertPublicHttpUrl`, `assertSafeRedirect`, `safeDnsLookup`):** `inspect_bgm_site`는 `http(s)` 공개 주소만 허용하며 `localhost`/`*.localhost`, 끝 점(`.`), 루프백(`127.*`/`::1`/`::`), 사설·멀티캐스트·링크로컬 대역(`10.*`, `172.16-31.*`, `192.168.*`, `169.254.*`, `100.64-127.*`, `224+`, `fc00::/7`, `fe80::/10`, `ff00::/8`, `64:ff9b:1::/48`), IPv4-mapped/translated/NAT64 IPv6(`::ffff:*`, `::ffff:0:*`, `64:ff9b::*`), 자격증명 URL(`user:pass@`)을 차단하고, `beforeRedirect` 훅(`auth` 필드 포함)과 `http/https.Agent` 커스텀 DNS `lookup`으로 리다이렉트·DNS 리바인딩까지 재검증한다(`keepAlive: false`).

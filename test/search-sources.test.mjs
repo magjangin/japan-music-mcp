@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import axios from "axios";
+import { searchVocalBgmSitesWithMeta } from "../dist/search.js";
+
+const page = body => Buffer.from(`<html><head><meta charset="utf-8"></head><body>${body}</body></html>`, "utf8");
+const YAHOO = `<div class="sw-CardBase"><a href="https://example.jp/bgm"><h3>夏のフリーBGM</h3></a><p class="sw-Card__summary">ボーカル</p></div>`;
+const PIAPRO = `<h1>「夏祭り」の検索結果 1 件</h1><a href="/t/ja9O">「夏影恋」初音ミク</a>`;
+const TRACKS = `<a href="/bgm/detail/24123">夏の歌</a>`;
+let asked = [];
+const serve = ({ yahoo = YAHOO, piapro = PIAPRO, tracks = TRACKS } = {}) => {
+  asked = [];
+  axios.defaults.adapter = async config => {
+    asked.push(config.url);
+    const body = config.url.includes("yahoo") ? yahoo : config.url.includes("piapro") ? piapro : tracks;
+    if (body instanceof Error) throw body;
+    return { data: page(body), status: 200, statusText: "", headers: { "content-type": "text/html" }, config };
+  };
+};
+const search = query => searchVocalBgmSitesWithMeta(query, 20, false);
+
+test("Piapro는 검색어가 먹는 주소로 묻는다", async () => {
+  serve();
+  const r = await search("夏祭り ミク");
+  const url = new URL(asked.find(u => u.includes("piapro")));
+  assert.equal(url.pathname, "/search/audio/");
+  assert.equal(url.searchParams.get("kw"), "夏祭り ミク");
+  assert.ok(r.results.some(x => x.url === "https://piapro.jp/t/ja9O"));
+  assert.deepEqual(r.warnings, []);
+});
+
+test("검색 화면이 아닌 첫 화면의 곡을 검색 결과로 내놓지 않는다", async () => {
+  serve({ piapro: `<h1>新着オンガク</h1><a href="/t/9667">ayes inst</a>` });
+  const r = await search("첫 화면 ミク");
+  assert.ok(!r.results.some(x => x.url.includes("/t/9667")));
+  assert.match(r.warnings.join(), /Piapro 검색 실패/);
+});
+
+test("차단 화면과 정말 없는 결과를 가른다", async () => {
+  serve({ yahoo: "アクセスが集中しています", tracks: "メンテナンス中" });
+  const blocked = await search("차단 확인");
+  assert.match(blocked.warnings.join(), /Yahoo! Japan 검색 실패/);
+  assert.match(blocked.warnings.join(), /OpenTracks\(DOVA\) 검색 실패/);
+  serve({ yahoo: "一致する情報は見つかりませんでした" });
+  assert.deepEqual((await search("정말 없음")).warnings, []);
+});
+
+test("일시 실패는 담아 두지 않고, 온전한 결과만 담아 둔다", async () => {
+  serve({ yahoo: new Error("socket hang up") });
+  assert.equal((await search("일시 실패")).warnings.length, 1);
+  serve();
+  const again = await search("일시 실패");
+  assert.equal(again.cached, false);
+  assert.deepEqual(again.warnings, []);
+  assert.equal((await search("일시 실패")).cached, true);
+});

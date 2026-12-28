@@ -163,6 +163,10 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
     });
   }
 
+  // 차단·점검 화면도 200으로 온다. 결과가 정말 없다는 문구가 없으면 "없음"이 아니라 실패로 알린다.
+  if (results.length === 0 && $(".sw-CardBase").length === 0 && !/見つかりませんでした/.test($("body").text())) {
+    throw new Error("검색 결과 대신 다른 화면이 돌아왔습니다(일시 차단이나 화면 변경일 수 있음)");
+  }
   return results;
 }
 
@@ -172,7 +176,8 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
 async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
   const results: SearchSiteResult[] = [];
   const seenUrls = new Set<string>();
-  const url = `https://piapro.jp/content_list/?view=audio&keyword=${encodeURIComponent(keyword)}`;
+  // 옛 주소(content_list/?keyword=)는 검색어를 버리고 음악 첫 화면으로 보낸다(2026-12-28 확인).
+  const url = `https://piapro.jp/search/audio/?kw=${encodeURIComponent(keyword)}`;
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
     timeout: 8000,
@@ -184,6 +189,9 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
   const $ = cheerio.load(html);
 
+  if (!/検索結果/.test($("body").text())) {
+    throw new Error("검색 결과 대신 다른 화면이 돌아왔습니다(주소나 화면이 바뀌었을 수 있음)");
+  }
   $("a[href*='/t/']").each((_, el) => {
     if (results.length >= limit) return false;
     const title = $(el).text().trim();
@@ -259,6 +267,8 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
     }
   });
 
+  // 보컬 곡 목록은 검색어와 상관없이 늘 차 있다. 비어 있으면 화면이 바뀐 것이다.
+  if (collected.length === 0) throw new Error("보컬 곡 목록을 찾지 못했습니다(화면이 바뀌었을 수 있음)");
   collected.sort((a, b) => b.score - a.score);
   return collected.slice(0, limit).map(({ score: _score, ...rest }) => rest);
 }
@@ -378,7 +388,8 @@ export async function searchVocalBgmSitesWithMeta(
     cached: false
   };
 
-  if (uniqueResults.length > 0) {
+  // 일시 실패를 담아 두면 5분 동안 다시 물어도 같은 실패가 나온다.
+  if (uniqueResults.length > 0 && warnings.length === 0) {
     setBoundedCache(cacheKey, responseData);
   }
   return applyPostFilter(uniqueResults, warnings, false);

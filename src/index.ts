@@ -10,7 +10,7 @@ import { searchVocalBgmSitesWithMeta } from "./search.js";
 // 도구 인자는 z.strictObject로 받는다. 모르는 인자를 버리면 이름을 잘못 적은 조건(limit ↔ maxResults 등)이 빠진 채 검색해 맞는 답처럼 보인다.
 const server = new McpServer({
   name: "japan-vocal-bgm-mcp",
-  version: "1.2.7"
+  version: "1.2.8"
 });
 
 // 도구 1: 보컬 BGM 사이트 실시간 검색

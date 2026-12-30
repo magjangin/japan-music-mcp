@@ -2,7 +2,7 @@ import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import axios from "axios";
-import * as cheerio from "cheerio";
+import { loadHtml } from "./html.js";
 import iconv from "iconv-lite";
 import { SiteInspectionResult } from "./types.js";
 
@@ -251,7 +251,7 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
     }
 
     const html = decodeHtmlBuffer(response.data, contentType);
-    const $ = cheerio.load(html);
+    const $ = loadHtml(html);
     $("script, style, noscript").remove();
     result.pageTitle = $("title").text().trim() || $("h1").first().text().trim();
 

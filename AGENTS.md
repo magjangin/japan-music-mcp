@@ -1,6 +1,6 @@
 # japan-vocal-bgm-mcp — 에이전트 진입점 (AGENTS.md)
 
-> 최종 갱신: 2026-12-29 (v1.2.9) | MCP 서버명: `japan-music-mcp`
+> 최종 갱신: 2026-12-30 (v1.2.10) | MCP 서버명: `japan-music-mcp`
 > 일본 보컬·보컬로이드 프리 BGM 사이트 검색(Yahoo! Japan + Piapro + OpenTracks 병렬) 및 라이선스·오디오 링크 분석 MCP 서버. 게임 모드가 아니므로 Build ID/DepotDownloader/`.acf`/Mono·Il2Cpp 백엔드는 해당 없음.
 
 ## 핵심 스택 및 빌드
@@ -14,6 +14,7 @@
 3. **병렬 검색 & 캐시 (`search.ts`):** Yahoo! Japan(`.sw-CardBase` 카드 파싱으로 실제 제목·스니펫 추출), Piapro(`piapro.jp/search/audio/?kw=`), OpenTracks(`opentracks.com`)를 `Promise.allSettled`로 병렬 실행하고 실패 소스는 `warnings`에 노출한다(5분 TTL, 최대 50건 캐시, 검색 HTML 최대 3MB, 리다이렉트 `assertSafeRedirect` 가드). 경고가 하나라도 있으면 담아 두지 않는다. **사이트가 주소를 바꿔도 200과 첫 화면을 준다:** Piapro의 옛 주소(`content_list/?keyword=`)는 검색어를 버리고 늘 같은 첫 화면 곡을 돌려줘, 2026-12-28까지 상관없는 곡을 검색 결과로 내놓았다. 새 출처를 넣거나 점검할 때는 **있을 수 없는 낱말로도 검색해 결과가 0건인지** 볼 것. `PLATFORM_HOSTS`는 모듈 로드 시 사전 계산하며 호스트명 정확 일치(끝 점 정규화 포함)로 오탐을 방지한다.
 4. **로컬 보유 음원 선조회 & 자동 제외 (`src/localLibrary.ts`, `excludeOwned: true` 기본값):** 검색 전 `ROYALTY_FREE_LIBRARY_DIR`(기본 `H:\유튜브 곡 모음\음악원본 저작권 X`)를 `path.resolve` 정규화 키 기반 60초 TTL·최대 20건 캐시로 스캔(UNC·`\??\`·널 바이트·ADS 콜론·`CONIN$`/`CONOUT$` 및 끝 점/공백 포함 Windows 예약 장치명 차단, 깊이 상한 20)해 보유 곡/앨범을 제외한 결과와 `libraryScan`(`excludedItems`, NFKC 정규화 및 한/일/영 별칭 확장 기반 `relatedOwnedCount`/`relatedOwnedNames` 최대 30건, `displayInstruction`) 및 최상단 `agentDisplayNotice`를 반환한다.
 5. **모르는 인자는 거절한다(`z.strictObject`, 2026-12-27).** 버리고 실행하면 `limit`와 `maxResults`처럼 이름을 잘못 적은 조건이 빠진 채 검색해 맞는 답처럼 보인다. 새 도구도 `server.registerTool`과 `z.strictObject`로 등록한다.
+6. **도구 표시(`annotations`, 2026-12-30):** 조회 도구는 `readOnlyHint: true`, 나머지는 `destructiveHint`·`idempotentHint`를 사실대로 적는다. 앱이 조회와 변경을 구분해 묻고, 조회는 함께 부를 수 있다. 새 도구를 넣을 때도 빼먹지 않는다.
 
 ## 검증 명령
 ```powershell
@@ -25,3 +26,4 @@ npm test
 ## 남아 있는 `npm audit` 경고 (2026-12-29)
 - `parse5` 계열 세 개는 `package.json`의 `overrides`로 고친 판(8.1.1)을 쓴다. 실제 화면 15개와 일부러 망가뜨린 180개에서 글자·링크·속성이 예전 판과 같았다. 다른 점은 `$.html()`이 속성 안의 `<`·`>`를 `&lt;`·`&gt;`로 적는 것 하나이고, 이 서버는 `$.html()`을 쓰지 않는다. 10만 겹으로 중첩된 화면이 40초 넘게 걸리던 것은 약 5초 만에 오류로 끝난다.
 - `npm audit`에 남는 6건은 `cheerio` 1.2.0(최신)이 끌어오는 `domutils`·`css-what`이다. `domutils` 4를 `overrides`로 올리면 `adapter.isTag is not a function`으로 검색이 깨지고, `css-select` 7은 묶기(`npm run build`)부터 실패한다(2026-12-29 확인). `css-what`은 우리가 코드에 적어 둔 선택자만 읽으므로 밖에서 건드릴 수 없다. `cheerio` 새 버전이 나오면 `overrides`를 지우고 `npm audit fix`로 올린다.
+- **깊은 화면은 입구에서 막는다(`src/html.ts`의 `loadHtml`, 2026-12-30).** 위 6건 가운데 밖에서 건드릴 수 있는 것은 태그를 아주 깊게 중첩한 화면이다. 1만 겹이면 글자를 뽑다 스택이 넘치고, 겹이 늘수록 선택자마다 느려진다. 1,000겹을 넘으면 읽지 않고 오류로 알린다(브라우저도 512겹까지만 만든다). `cheerio.load`를 직접 부르지 말고 `loadHtml`을 쓴다(`test/html.test.mjs`).

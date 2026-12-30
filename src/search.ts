@@ -1,5 +1,5 @@
 import axios from "axios";
-import * as cheerio from "cheerio";
+import { loadHtml } from "./html.js";
 import { JAPAN_VOCAL_BGM_SITES } from "./catalog.js";
 import { assertSafeRedirect, decodeHtmlBuffer } from "./inspect.js";
 import { filterOwnedItems, scanOwnedLibrary } from "./localLibrary.js";
@@ -110,7 +110,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
   });
 
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
 
   const pushCard = (href: string, titleText: string, snippetText: string) => {
     if (results.length >= limit) return;
@@ -187,7 +187,7 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
     beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
 
   if (!/検索結果/.test($("body").text())) {
     throw new Error("검색 결과 대신 다른 화면이 돌아왔습니다(주소나 화면이 바뀌었을 수 있음)");
@@ -237,7 +237,7 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
     beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
 
   $("a[href*='/bgm/detail/']").each((_, el) => {
     const title = $(el).text().trim();

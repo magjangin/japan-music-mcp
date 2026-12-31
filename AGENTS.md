@@ -1,6 +1,6 @@
 # japan-vocal-bgm-mcp — 에이전트 진입점 (AGENTS.md)
 
-> 최종 갱신: 2026-12-30 (v1.2.10) | MCP 서버명: `japan-music-mcp`
+> 최종 갱신: 2026-12-31 (v1.2.11) | MCP 서버명: `japan-music-mcp`
 > 일본 보컬·보컬로이드 프리 BGM 사이트 검색(Yahoo! Japan + Piapro + OpenTracks 병렬) 및 라이선스·오디오 링크 분석 MCP 서버. 게임 모드가 아니므로 Build ID/DepotDownloader/`.acf`/Mono·Il2Cpp 백엔드는 해당 없음.
 
 ## 핵심 스택 및 빌드
@@ -12,7 +12,7 @@
 1. **SSRF 방어 (`assertPublicHttpUrl`, `assertSafeRedirect`, `safeDnsLookup`):** `inspect_bgm_site`는 `http(s)` 공개 주소만 허용하며 `localhost`/`*.localhost`, 끝 점(`.`), 루프백(`127.*`/`::1`/`::`), 사설·멀티캐스트·링크로컬 대역(`10.*`, `172.16-31.*`, `192.168.*`, `169.254.*`, `100.64-127.*`, `224+`, `fc00::/7`, `fe80::/10`, `ff00::/8`, `64:ff9b:1::/48`), IPv4-mapped/translated/NAT64 IPv6(`::ffff:*`, `::ffff:0:*`, `64:ff9b::*`), 자격증명 URL(`user:pass@`)을 차단하고, `beforeRedirect` 훅(`auth` 필드 포함)과 `http/https.Agent` 커스텀 DNS `lookup`으로 리다이렉트·DNS 리바인딩까지 재검증한다(`keepAlive: false`).
 2. **인코딩·용량 방어 & 오탐 방지 (`inspect.ts`):** `responseType: "arraybuffer"` + `maxContentLength`(5MB) 및 `audio/*` 바이너리 조기 반환을 적용하고, `decodeHtmlBuffer`로 `Content-Type`/`<meta charset>` 기반 `iconv-lite` 디코딩을 수행한다. `$("script, style, noscript").remove()` 후 분석하며, `inst`는 단어 경계(`\binst\.?\b`)로 검사해 `instagram`/`install` 등 영단어 오탐을 방지한다. 정규식에는 `/g` 플래그를 쓰지 않는다.
 3. **병렬 검색 & 캐시 (`search.ts`):** Yahoo! Japan(`.sw-CardBase` 카드 파싱으로 실제 제목·스니펫 추출), Piapro(`piapro.jp/search/audio/?kw=`), OpenTracks(`opentracks.com`)를 `Promise.allSettled`로 병렬 실행하고 실패 소스는 `warnings`에 노출한다(5분 TTL, 최대 50건 캐시, 검색 HTML 최대 3MB, 리다이렉트 `assertSafeRedirect` 가드). 경고가 하나라도 있으면 담아 두지 않는다. **사이트가 주소를 바꿔도 200과 첫 화면을 준다:** Piapro의 옛 주소(`content_list/?keyword=`)는 검색어를 버리고 늘 같은 첫 화면 곡을 돌려줘, 2026-12-28까지 상관없는 곡을 검색 결과로 내놓았다. 새 출처를 넣거나 점검할 때는 **있을 수 없는 낱말로도 검색해 결과가 0건인지** 볼 것. `PLATFORM_HOSTS`는 모듈 로드 시 사전 계산하며 호스트명 정확 일치(끝 점 정규화 포함)로 오탐을 방지한다.
-4. **로컬 보유 음원 선조회 & 자동 제외 (`src/localLibrary.ts`, `excludeOwned: true` 기본값):** 검색 전 `ROYALTY_FREE_LIBRARY_DIR`(기본 `H:\유튜브 곡 모음\음악원본 저작권 X`)를 `path.resolve` 정규화 키 기반 60초 TTL·최대 20건 캐시로 스캔(UNC·`\??\`·널 바이트·ADS 콜론·`CONIN$`/`CONOUT$` 및 끝 점/공백 포함 Windows 예약 장치명 차단, 깊이 상한 20)해 보유 곡/앨범을 제외한 결과와 `libraryScan`(`excludedItems`, NFKC 정규화 및 한/일/영 별칭 확장 기반 `relatedOwnedCount`/`relatedOwnedNames` 최대 30건, `displayInstruction`) 및 최상단 `agentDisplayNotice`를 반환한다.
+4. **로컬 보유 음원 선조회 & 자동 제외 (`src/localLibrary.ts`, `excludeOwned: true` 기본값):** 검색 전 `ROYALTY_FREE_LIBRARY_DIR`(기본 `H:\유튜브 곡 모음\음악원본 저작권 X`)를 `path.resolve` 정규화 키 기반 60초 TTL·최대 20건 캐시로 스캔(UNC·`\??\`·널 바이트·ADS 콜론·`CONIN$`/`CONOUT$` 및 끝 점/공백 포함 Windows 예약 장치명 차단, 깊이 상한 20)해 보유 곡/앨범을 제외한 결과와 `libraryScan`(`excludedItems`, NFKC 정규화 및 한/일/영 별칭 확장 기반 `relatedOwnedCount`/`relatedOwnedNames` 최대 30건, `displayInstruction`) 및 최상단 `agentDisplayNotice`를 반환한다. 파일 경로도 검색어처럼 `NFKC`로 맞춘 뒤 비교한다(맥에서 만든 이름은 "が"가 か+゛로 풀려 있어, 맞추지 않으면 이미 가진 곡을 못 찾는다. 2026-12-31).
 5. **모르는 인자는 거절한다(`z.strictObject`, 2026-12-27).** 버리고 실행하면 `limit`와 `maxResults`처럼 이름을 잘못 적은 조건이 빠진 채 검색해 맞는 답처럼 보인다. 새 도구도 `server.registerTool`과 `z.strictObject`로 등록한다.
 6. **도구 표시(`annotations`, 2026-12-30):** 조회 도구는 `readOnlyHint: true`, 나머지는 `destructiveHint`·`idempotentHint`를 사실대로 적는다. 앱이 조회와 변경을 구분해 묻고, 조회는 함께 부를 수 있다. 새 도구를 넣을 때도 빼먹지 않는다.
 

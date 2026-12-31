@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import iconv from "iconv-lite";
 import { assertPublicHttpUrl, assertSafeRedirect, decodeHtmlBuffer } from "../dist/inspect.js";
 import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries, isUnsafeLibraryDir, scanOwnedLibrary } from "../dist/localLibrary.js";
@@ -136,4 +139,17 @@ test("search host helpers match exact hostnames and strip trailing DNS dots", ()
   assert.equal(isIgnoredUrl(new URL("https://www.youtube.com/watch?v=abc")), true);
   assert.equal(isIgnoredUrl(new URL("https://evil.example/youtube.com/watch?v=abc")), false);
   assert.equal(isIgnoredUrl(new URL("https://opentracks.com/bgm?vocal=1")), false);
+});
+
+test("owned files whose names are decomposed (macOS) are still found by query", () => {
+  const dir = mkdtempSync(join(tmpdir(), "owned-nfd-"));
+  try {
+    writeFileSync(join(dir, `${"東方ガラクタ舞曲".normalize("NFD")}.wav`), "");
+    const index = scanOwnedLibrary(dir);
+    assert.equal(index.ownedAudioCount, 1);
+    assert.equal(findRelatedOwnedEntries(index, "ガラクタ").count, 1);
+    assert.equal(findRelatedOwnedEntries(index, "ガラクタ".normalize("NFD")).count, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,7 @@
 import axios from "axios";
 import { loadHtml } from "./html.js";
 import { JAPAN_VOCAL_BGM_SITES } from "./catalog.js";
-import { assertSafeRedirect, decodeHtmlBuffer } from "./inspect.js";
+import { assertSafeRedirect, decodeHtmlBuffer, safeHttpAgent, safeHttpsAgent } from "./inspect.js";
 import { filterOwnedItems, scanOwnedLibrary } from "./localLibrary.js";
 import { SearchSiteResult, SearchVocalResponse } from "./types.js";
 
@@ -107,6 +107,8 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
+    httpAgent: safeHttpAgent,
+    httpsAgent: safeHttpsAgent,
     beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
 
@@ -186,6 +188,8 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
+    httpAgent: safeHttpAgent,
+    httpsAgent: safeHttpsAgent,
     beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
@@ -237,6 +241,8 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
+    httpAgent: safeHttpAgent,
+    httpsAgent: safeHttpsAgent,
     beforeRedirect: (options) => assertSafeRedirect(options as Parameters<typeof assertSafeRedirect>[0])
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
@@ -274,6 +280,14 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
   if (collected.length === 0) throw new Error("보컬 곡 목록을 찾지 못했습니다(화면이 바뀌었을 수 있음)");
   collected.sort((a, b) => b.score - a.score);
   return collected.slice(0, limit).map(({ score: _score, ...rest }) => rest);
+}
+
+function matchesTag(lowerQuery: string, tag: string): boolean {
+  const lowerTag = tag.toLowerCase();
+  if (/^[a-z0-9]{1,3}$/.test(lowerTag)) {
+    return new RegExp(`(?<![a-z0-9])${lowerTag}(?![a-z0-9])`, "i").test(lowerQuery);
+  }
+  return lowerQuery.includes(lowerTag);
 }
 
 /**
@@ -344,7 +358,7 @@ export async function searchVocalBgmSitesWithMeta(
   for (const site of JAPAN_VOCAL_BGM_SITES) {
     const isMatched = site.name.toLowerCase().includes(lowerQuery) ||
       site.url.toLowerCase().includes(lowerQuery) ||
-      site.tags.some(t => lowerQuery.includes(t.toLowerCase())) ||
+      site.tags.some(t => matchesTag(lowerQuery, t)) ||
       (lowerQuery.includes("d-elf") && site.url.includes("d-elf")) ||
       (lowerQuery.includes("conte") && site.url.includes("conte-de-fees")) ||
       (lowerQuery.includes("tomozo") && site.url.includes("tomozo"));

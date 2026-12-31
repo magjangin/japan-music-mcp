@@ -8,6 +8,7 @@ import { SiteInspectionResult } from "./types.js";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
+const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
 const AUDIO_CONTENT_TYPE_REGEX = /^audio\/|^application\/octet-stream/i;
 const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|m4a)(\?.*)?$/i;
 
@@ -137,6 +138,9 @@ export function isPrivateOrLoopbackHost(hostname: string): boolean {
 }
 
 export function assertPublicHttpUrl(rawUrl: string): URL {
+  if (CONTROL_CHAR_REGEX.test(rawUrl)) {
+    throw new Error("제어 문자가 포함된 URL은 허용되지 않습니다.");
+  }
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -213,8 +217,8 @@ function safeDnsLookup(
   });
 }
 
-const safeHttpAgent = new http.Agent({ keepAlive: false, lookup: safeDnsLookup });
-const safeHttpsAgent = new https.Agent({ keepAlive: false, lookup: safeDnsLookup });
+export const safeHttpAgent = new http.Agent({ keepAlive: false, lookup: safeDnsLookup });
+export const safeHttpsAgent = new https.Agent({ keepAlive: false, lookup: safeDnsLookup });
 
 function normalizeCharset(raw?: string | null): string | null {
   if (!raw) return null;
@@ -298,6 +302,7 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
       signal: AbortSignal.timeout(10000),
       maxRedirects: 5,
       maxContentLength: MAX_HTML_BYTES,
+      maxBodyLength: MAX_HTML_BYTES,
       responseType: "arraybuffer",
       httpAgent: safeHttpAgent,
       httpsAgent: safeHttpsAgent,
@@ -356,7 +361,7 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
     result.isLikelyVocalBgm = result.vocalClues.length > 0;
 
     // 3. 상업적 이용 단서 수집 (금지·허용·안내 구분)
-    const isProhibited = /商用利用不可|商用利用禁止|非営利のみ|非商用のみ|営利目的での使用(は)?禁止|営利利用禁止/i.test(bodyText);
+    const isProhibited = /商用利用不可|商用利用禁止|商用不可|非営利のみ|非商用のみ|営利目的での使用(は)?禁止|営利利用禁止|営利不可/i.test(bodyText);
     const isAllowed = /商用利用(可|可能|OK|無料)|商業利用(可|可能|OK)|営利利用(可|OK|可能)|商用OK/i.test(bodyText);
     if (isProhibited) {
       result.commercialUseClues.push("상업적 이용 불가/비영리 한정 명시");
@@ -367,21 +372,33 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
       result.commercialUseClues.push("상업적 이용 안내 문구 발견(세부 조건 확인 필요)");
     }
 
-    if (/audiostock/i.test(targetUrl)) {
+    let finalHost = "";
+    try {
+      finalHost = new URL(finalUrl).hostname.toLowerCase().replace(/\.+$/, "");
+    } catch {}
+    const isHostOrSubdomain = (domain: string) => finalHost === domain || finalHost.endsWith(`.${domain}`);
+
+    if (isHostOrSubdomain("audiostock.jp")) {
       result.commercialUseClues.push("Audiostock: 라이선스 구매 시 완전한 상업 이용 가능 (저작권 침해 보장)");
     }
-    if (/dova-s\.jp|opentracks\.com/i.test(targetUrl)) {
+    if (isHostOrSubdomain("dova-s.jp") || isHostOrSubdomain("opentracks.com")) {
       result.commercialUseClues.push("DOVA-SYNDROME (OpenTracks): 유튜브 수익화 및 기본 상업 이용 무료 허용");
     }
-    if (/piapro\.jp/i.test(targetUrl)) {
+    if (isHostOrSubdomain("piapro.jp")) {
       result.commercialUseClues.push("piapro: PCL(피아프로 캐릭터 라이선스) 준수 및 작곡가의 상업 이용 허용 여부(営利/非営利) 개별 확인 필요");
     }
 
-    // 4. 크레딧 표기 단서 수집
-    if (/クレジット表記(は)?不要|クレジット不要|リンク不要|クレジット任意/i.test(bodyText)) {
+    // 4. 크레딧 표기 단서 수집 (혼재 시 필수 우선)
+    const creditRequired = /クレジット(表記)?必須|表記が必要|クレジットを記載/i.test(bodyText);
+    const creditOptional = /クレジット表記(は)?不要|クレジット不要|リンク不要|クレジット任意/i.test(bodyText);
+    if (creditRequired) {
+      result.creditClues.push(
+        creditOptional
+          ? "크레딧 표기 필수(일부 예외/불필요 문구 혼재 — 상세 규약 확인)"
+          : "크레딧 표기 필수"
+      );
+    } else if (creditOptional) {
       result.creditClues.push("크레딧 표기 불필요(任意/不要)");
-    } else if (/クレジット(表記)?必須|表記が必要|クレジットを記載/i.test(bodyText)) {
-      result.creditClues.push("크레딧 표기 필수");
     } else if (/クレジット表記/i.test(bodyText)) {
       result.creditClues.push("크레딧 표기 관련 규약 있음");
     }

@@ -3,8 +3,9 @@ import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import axios from "axios";
 import iconv from "iconv-lite";
-import { assertPublicHttpUrl, assertSafeRedirect, decodeHtmlBuffer } from "../dist/inspect.js";
+import { assertPublicHttpUrl, assertSafeRedirect, decodeHtmlBuffer, inspectBgmSite } from "../dist/inspect.js";
 import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries, isUnsafeLibraryDir, scanOwnedLibrary } from "../dist/localLibrary.js";
 import { isIgnoredUrl, matchKnownPlatform } from "../dist/search.js";
 
@@ -50,6 +51,8 @@ test("assertPublicHttpUrl blocks private, loopback, CGNAT, and IPv4-mapped IPv6 
     "http://[2001:db8::1%25eth0]/",
     "http://224.0.0.1/",
     "http://user:pass@opentracks.com/",
+    "https://opentracks.com/\r\nX-Injected: 1",
+    "https://opentracks.com/\tfoo",
     "file:///C:/Windows/System32/drivers/etc/hosts"
   ];
   for (const url of blocked) {
@@ -128,6 +131,7 @@ test("scanOwnedLibrary rejects UNC, device paths, null bytes, ADS, and Windows r
     "C:\\tmp\\NUL.txt",
     "C:\\tmp\\NUL .txt",
     "C:\\tmp\\CON:stream",
+    "C:\\tmp\\..\\secret",
     "C:\\bad\0dir"
   ];
   for (const dir of unsafe) {
@@ -161,5 +165,25 @@ test("owned files whose names are decomposed (macOS) are still found by query", 
     assert.equal(findRelatedOwnedEntries(index, "ガラクタ".normalize("NFD")).count, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("inspectBgmSite scopes platform clues to finalUrl hostname and prefers required credit", async () => {
+  const prevAdapter = axios.defaults.adapter;
+  try {
+    axios.defaults.adapter = async config => ({
+      data: Buffer.from("<html><title>Spoof</title><body>商用不可 クレジット必須 クレジット不要</body></html>", "utf8"),
+      status: 200,
+      statusText: "",
+      headers: { "content-type": "text/html; charset=utf-8" },
+      config,
+      request: { res: { responseUrl: "https://evil.example/?ref=dova-s.jp" } }
+    });
+    const res = await inspectBgmSite("https://evil.example/?ref=dova-s.jp");
+    assert.ok(!res.commercialUseClues.some(c => c.includes("DOVA-SYNDROME")));
+    assert.ok(res.commercialUseClues.some(c => c.includes("불가")));
+    assert.ok(res.creditClues.some(c => c.includes("필수")));
+  } finally {
+    axios.defaults.adapter = prevAdapter;
   }
 });

@@ -54,3 +54,9 @@ test("일시 실패는 담아 두지 않고, 온전한 결과만 담아 둔다",
   assert.deepEqual(again.warnings, []);
   assert.equal((await search("일시 실패")).cached, true);
 });
+
+test("짧은 영문 태그 IA가 piano 같은 일반 영단어에 오탐 매칭되지 않는다", async () => {
+  serve();
+  const r = await search("piano");
+  assert.ok(!r.results.some(x => x.title.includes("D-Elf")));
+});

@@ -229,6 +229,7 @@ const WINDOWS_RESERVED_NAME_REGEX = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9]
 const UNC_OR_DEVICE_PATH_REGEX = /^(\\\\|\/\/|\\\?\?\\)/;
 const PATH_CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
 const MAX_WALK_DEPTH = 20;
+const MAX_WALK_ENTRIES = 200000;
 
 export function isUnsafeLibraryDir(rawDir: string): boolean {
   const trimmed = rawDir.trim();
@@ -242,6 +243,7 @@ export function isUnsafeLibraryDir(rawDir: string): boolean {
     // 비-드라이브 세그먼트 내 콜론(NTFS ADS/드라이브 상대경로 우회) 차단
     if (seg.includes(":")) return true;
     const cleaned = seg.replace(/[. ]+$/, "");
+    if (seg === ".." || cleaned === "..") return true;
     if (WINDOWS_RESERVED_NAME_REGEX.test(cleaned)) return true;
   }
   return false;
@@ -278,9 +280,10 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
   }
 
   index.scanned = true;
+  let visitedCount = 0;
 
   const walk = (currentDir: string, depth: number) => {
-    if (depth > MAX_WALK_DEPTH) return;
+    if (depth > MAX_WALK_DEPTH || visitedCount >= MAX_WALK_ENTRIES) return;
     let dirents;
     try {
       dirents = readdirSync(currentDir, { withFileTypes: true });
@@ -290,6 +293,8 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
 
     for (const d of dirents) {
       if (d.isSymbolicLink()) continue;
+      if (visitedCount >= MAX_WALK_ENTRIES) return;
+      visitedCount++;
       const fullPath = join(currentDir, d.name);
       const relPath = relative(dir, fullPath);
       if (d.isDirectory()) {

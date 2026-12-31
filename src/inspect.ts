@@ -16,29 +16,71 @@ function isPrivateIpv4(a: number, b: number, c: number = 0, d: number = 0): bool
   if (a === 127 || a === 10 || a === 0 || a >= 224) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
   return false;
 }
 
-function isPrivateMappedIpv4(mapped: string): boolean {
-  const mappedDotted = mapped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (mappedDotted) {
-    return isPrivateIpv4(
-      Number(mappedDotted[1]),
-      Number(mappedDotted[2]),
-      Number(mappedDotted[3]),
-      Number(mappedDotted[4])
-    );
+function parseDottedIpv4(addr: string): [number, number, number, number] | null {
+  const m = addr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const parts: [number, number, number, number] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (parts.some(n => n < 0 || n > 255)) return null;
+  return parts;
+}
+
+function expandIpv6(addr: string): number[] | null {
+  let working = addr;
+  let embeddedIpv4: [number, number] | null = null;
+  const lastColon = working.lastIndexOf(":");
+  if (lastColon !== -1 && working.includes(".")) {
+    const tail = working.slice(lastColon + 1);
+    const v4 = parseDottedIpv4(tail);
+    if (!v4) return null;
+    embeddedIpv4 = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
+    working = `${working.slice(0, lastColon + 1)}0:0`;
   }
-  const mappedHex = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1], 16);
-    const lo = parseInt(mappedHex[2], 16);
-    return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+
+  const halves = working.split("::");
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const out: number[] = [];
+    for (const t of side.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/i.test(t)) return null;
+      out.push(parseInt(t, 16));
+    }
+    return out;
+  };
+
+  const left = parseSide(halves[0]);
+  if (!left) return null;
+  let groups: number[];
+  if (halves.length === 2) {
+    const right = parseSide(halves[1]);
+    if (!right) return null;
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    groups = [...left, ...new Array<number>(missing).fill(0), ...right];
+  } else {
+    if (left.length !== 8) return null;
+    groups = left;
   }
-  // 비정상/모호한 매핑 형식은 fail-closed로 차단
-  return true;
+
+  if (embeddedIpv4) {
+    groups[6] = embeddedIpv4[0];
+    groups[7] = embeddedIpv4[1];
+  }
+  return groups;
+}
+
+function isEmbeddedIpv4Private(hi: number, lo: number): boolean {
+  return isPrivateIpv4((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
 }
 
 export function isPrivateOrLoopbackHost(hostname: string): boolean {
@@ -55,22 +97,41 @@ export function isPrivateOrLoopbackHost(hostname: string): boolean {
   ) {
     return true;
   }
-  // IPv6 ULA(fc00::/7), link-local(fe80::/10), multicast(ff00::/8), local NAT64(64:ff9b:1::/48)
-  if (/^f[cd][0-9a-f]{2}:|^fe[89ab][0-9a-f]:|^ff[0-9a-f]{2}:|^64:ff9b:1:/i.test(h)) {
-    return true;
-  }
 
-  // IPv4-translated (::ffff:0:...), IPv4-mapped (::ffff:...), NAT64 (64:ff9b::...)
-  // ::ffff:0: 접두사를 ::ffff: 보다 먼저 검사해야 함
-  for (const prefix of ["::ffff:0:", "::ffff:", "64:ff9b::"]) {
-    if (h.startsWith(prefix)) {
-      return isPrivateMappedIpv4(h.slice(prefix.length));
-    }
-  }
-
-  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  const ipv4 = parseDottedIpv4(h);
   if (ipv4) {
-    return isPrivateIpv4(Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]), Number(ipv4[4]));
+    return isPrivateIpv4(ipv4[0], ipv4[1], ipv4[2], ipv4[3]);
+  }
+
+  if (h.includes(":")) {
+    const g = expandIpv6(h);
+    if (!g) return true; // 비정상/모호한 IPv6 형식은 fail-closed 차단
+
+    const firstSixZero = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0;
+    if (firstSixZero && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+    // IPv4-compatible (::/96)
+    if (firstSixZero) return isEmbeddedIpv4Private(g[6], g[7]);
+    // IPv4-mapped (::ffff:0:0/96)
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+      return isEmbeddedIpv4Private(g[6], g[7]);
+    }
+    // IPv4-translated (::ffff:0:0:0/96)
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+      return isEmbeddedIpv4Private(g[6], g[7]);
+    }
+    // NAT64 well-known (64:ff9b::/96) & local-use (64:ff9b:1::/48)
+    if (g[0] === 0x0064 && g[1] === 0xff9b) {
+      if (g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) return isEmbeddedIpv4Private(g[6], g[7]);
+      if (g[2] === 0x0001) return true;
+    }
+    // ULA(fc00::/7), link-local(fe80::/10), multicast(ff00::/8)
+    if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00) return true;
+    // Discard-only (100::/64)
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+    // Teredo (2001:0000::/32) & Documentation (2001:db8::/32)
+    if (g[0] === 0x2001 && (g[1] === 0x0000 || g[1] === 0x0db8)) return true;
+    // 6to4 (2002::/16)
+    if (g[0] === 0x2002) return isEmbeddedIpv4Private(g[1], g[2]);
   }
   return false;
 }
@@ -99,6 +160,7 @@ export function assertSafeRedirect(options: {
   hostname?: string | null;
   host?: string | null;
   protocol?: string | null;
+  port?: string | number | null;
   path?: string | null;
   auth?: string | null;
 }): void {
@@ -115,7 +177,8 @@ export function assertSafeRedirect(options: {
   }
   const protocol = options.protocol || "https:";
   const formattedHost = targetHost.includes(":") && !targetHost.startsWith("[") ? `[${targetHost}]` : targetHost;
-  assertPublicHttpUrl(`${protocol}//${formattedHost}${options.path || "/"}`);
+  const portSuffix = options.hostname && options.port ? `:${options.port}` : "";
+  assertPublicHttpUrl(`${protocol}//${formattedHost}${portSuffix}${options.path || "/"}`);
 }
 
 function safeDnsLookup(

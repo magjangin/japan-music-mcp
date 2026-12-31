@@ -264,7 +264,7 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
   }
 
   const dir = resolve(rawDir);
-  const cacheKey = dir.toLowerCase();
+  const cacheKey = dir.normalize("NFC").toLowerCase();
   const cached = libraryCache.get(cacheKey);
   if (cached && Date.now() - cached.scannedAt < CACHE_TTL_MS) {
     return cached.index;

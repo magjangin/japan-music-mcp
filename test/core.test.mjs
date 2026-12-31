@@ -39,6 +39,14 @@ test("assertPublicHttpUrl blocks private, loopback, CGNAT, and IPv4-mapped IPv6 
     "http://[::ffff:127.0.0.1]/",
     "http://[::ffff:0:127.0.0.1]/",
     "http://[::ffff:10.0.0.1]/",
+    "http://[::127.0.0.1]/",
+    "http://[100::1]/",
+    "http://[2001:0::1]/",
+    "http://[2001:db8::1]/",
+    "http://[2002:7f00:1::]/",
+    "http://192.0.2.1/",
+    "http://198.51.100.1/",
+    "http://203.0.113.1/",
     "http://[2001:db8::1%25eth0]/",
     "http://224.0.0.1/",
     "http://user:pass@opentracks.com/",
@@ -53,6 +61,7 @@ test("assertSafeRedirect blocks auth, private targets, and unbracketed IPv6 loop
   assert.throws(() => assertSafeRedirect({ href: "https://opentracks.com/", auth: "u:p" }));
   assert.throws(() => assertSafeRedirect({ hostname: "::1", protocol: "http:", path: "/" }));
   assert.throws(() => assertSafeRedirect({ hostname: "127.0.0.1", protocol: "http:", path: "/" }));
+  assert.throws(() => assertSafeRedirect({ hostname: "localhost", port: 8080, protocol: "http:", path: "/" }));
   assert.throws(() => assertSafeRedirect({ href: "http://foo.localhost./admin" }));
   assert.doesNotThrow(() => assertSafeRedirect({ href: "https://opentracks.com/bgm?vocal=1" }));
 });

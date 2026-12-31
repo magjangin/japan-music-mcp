@@ -10,7 +10,7 @@ import { searchVocalBgmSitesWithMeta } from "./search.js";
 // 도구 인자는 z.strictObject로 받는다. 모르는 인자를 버리면 이름을 잘못 적은 조건(limit ↔ maxResults 등)이 빠진 채 검색해 맞는 답처럼 보인다.
 const server = new McpServer({
   name: "japan-vocal-bgm-mcp",
-  version: "1.2.11"
+  version: "1.2.12"
 });
 
 // 도구 1: 보컬 BGM 사이트 실시간 검색
@@ -115,6 +115,11 @@ server.registerTool(
 );
 
 async function main() {
+  process.stdout.on("error", (err: NodeJS.ErrnoException) => {
+    if (err?.code === "EPIPE") process.exit(0);
+    console.error("stdout error in japan-vocal-bgm-mcp:", err);
+    process.exit(1);
+  });
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

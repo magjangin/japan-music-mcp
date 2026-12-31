@@ -103,6 +103,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
       "Accept-Language": "ja-JP,ja;q=0.9,en;q=0.8"
     },
     timeout: 10000,
+    signal: AbortSignal.timeout(10000),
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
@@ -181,6 +182,7 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
     timeout: 8000,
+    signal: AbortSignal.timeout(8000),
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
@@ -231,6 +233,7 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
     timeout: 8000,
+    signal: AbortSignal.timeout(8000),
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
@@ -293,15 +296,14 @@ export async function searchVocalBgmSitesWithMeta(
     };
   }
 
-  if (excludeOwned) {
-    scanOwnedLibrary(libraryDir);
-  }
+  const preScannedIndex = excludeOwned ? scanOwnedLibrary(libraryDir) : undefined;
 
   const applyPostFilter = (rawPool: SearchSiteResult[], warnings: string[], cached: boolean): SearchVocalResponse => {
     const { kept, libraryScan } = filterOwnedItems(rawPool, r => r.url, {
       excludeOwned,
       libraryDir,
-      query: cleanQuery
+      query: cleanQuery,
+      preScannedIndex
     });
     return {
       results: kept.slice(0, cleanLimit),
@@ -311,7 +313,7 @@ export async function searchVocalBgmSitesWithMeta(
     };
   };
 
-  const cacheKey = `${cleanQuery.toLowerCase()}::${cleanLimit}`;
+  const cacheKey = `${cleanQuery.normalize("NFC").toLowerCase()}::${cleanLimit}`;
 
   const cached = searchCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {

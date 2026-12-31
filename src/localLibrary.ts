@@ -87,6 +87,7 @@ export interface OwnedEntry {
   relativePath: string;
   kind: "file" | "folder";
   keys: string[];
+  haystack?: string;
 }
 
 export interface OwnedLibraryIndex {
@@ -226,11 +227,12 @@ export function extractComparableKeys(rawName: string): string[] {
 
 const WINDOWS_RESERVED_NAME_REGEX = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])[ ]*(\.|$)/i;
 const UNC_OR_DEVICE_PATH_REGEX = /^(\\\\|\/\/|\\\?\?\\)/;
+const PATH_CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
 const MAX_WALK_DEPTH = 20;
 
 export function isUnsafeLibraryDir(rawDir: string): boolean {
   const trimmed = rawDir.trim();
-  if (!trimmed || trimmed.includes("\0") || UNC_OR_DEVICE_PATH_REGEX.test(trimmed)) {
+  if (!trimmed || PATH_CONTROL_CHAR_REGEX.test(trimmed) || UNC_OR_DEVICE_PATH_REGEX.test(trimmed)) {
     return true;
   }
   const segments = trimmed.split(/[\\/]+/).filter(Boolean);
@@ -287,6 +289,7 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
     }
 
     for (const d of dirents) {
+      if (d.isSymbolicLink()) continue;
       const fullPath = join(currentDir, d.name);
       const relPath = relative(dir, fullPath);
       if (d.isDirectory()) {
@@ -296,7 +299,13 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
           if (!IGNORED_FOLDERS.has(compactFolder) && !IGNORED_FOLDERS.has(d.name.toLowerCase())) {
             const keys = extractComparableKeys(d.name);
             if (keys.length > 0) {
-              index.entries.push({ rawName: d.name, relativePath: relPath, kind: "folder", keys });
+              index.entries.push({
+                rawName: d.name,
+                relativePath: relPath,
+                kind: "folder",
+                keys,
+                haystack: `${relPath} ${d.name}`.normalize("NFKC").toLowerCase()
+              });
             }
           }
         }
@@ -306,7 +315,13 @@ export function scanOwnedLibrary(customDir?: string): OwnedLibraryIndex {
         const base = basename(d.name, extname(d.name));
         const keys = extractComparableKeys(base);
         if (keys.length > 0) {
-          index.entries.push({ rawName: base, relativePath: relPath, kind: "file", keys });
+          index.entries.push({
+            rawName: base,
+            relativePath: relPath,
+            kind: "file",
+            keys,
+            haystack: `${relPath} ${base}`.normalize("NFKC").toLowerCase()
+          });
         }
       }
     }
@@ -350,6 +365,7 @@ export function findOwnedMatch(
 
   // 2차: 충분한 길이의 부분 포함 일치 (짧은 쪽: CJK 5자 이상, 순수 영문 7자 이상)
   for (const ck of candKeys) {
+    if (ck.length < 5) continue;
     const ckIsCjk = CJK_KANA_HANGUL_REGEX.test(ck);
     for (const item of index.searchableEntries) {
       const minLen = Math.min(ck.length, item.key.length);
@@ -408,7 +424,7 @@ export function findRelatedOwnedEntries(
   for (const entry of index.entries) {
     if (seenPaths.has(entry.relativePath)) continue;
     // 맥에서 만든 이름은 "が"가 か+゛로 풀려 있어, 검색어와 같은 모양으로 맞춘 뒤 비교한다.
-    const haystack = `${entry.relativePath} ${entry.rawName}`.normalize("NFKC").toLowerCase();
+    const haystack = entry.haystack ?? `${entry.relativePath} ${entry.rawName}`.normalize("NFKC").toLowerCase();
     if (terms.some(term => haystack.includes(term))) {
       seenPaths.add(entry.relativePath);
       matched.push(entry);
@@ -430,13 +446,13 @@ export function findRelatedOwnedEntries(
 export function filterOwnedItems<T extends { title: string }>(
   items: T[],
   getUrl: (item: T) => string | undefined,
-  options: { excludeOwned?: boolean; libraryDir?: string; query?: string } = {}
+  options: { excludeOwned?: boolean; libraryDir?: string; query?: string; preScannedIndex?: OwnedLibraryIndex } = {}
 ): {
   kept: T[];
   libraryScan: LibraryScanSummary;
 } {
   const enabled = options.excludeOwned !== false;
-  const index = scanOwnedLibrary(options.libraryDir);
+  const index = options.preScannedIndex ?? scanOwnedLibrary(options.libraryDir);
   const related = index.scanned
     ? findRelatedOwnedEntries(index, options.query, 30)
     : { count: 0, names: [] };

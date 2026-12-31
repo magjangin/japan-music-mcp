@@ -39,6 +39,7 @@ test("assertPublicHttpUrl blocks private, loopback, CGNAT, and IPv4-mapped IPv6 
     "http://[::ffff:127.0.0.1]/",
     "http://[::ffff:0:127.0.0.1]/",
     "http://[::ffff:10.0.0.1]/",
+    "http://[2001:db8::1%25eth0]/",
     "http://224.0.0.1/",
     "http://user:pass@opentracks.com/",
     "file:///C:/Windows/System32/drivers/etc/hosts"

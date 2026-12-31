@@ -43,7 +43,7 @@ function isPrivateMappedIpv4(mapped: string): boolean {
 
 export function isPrivateOrLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-  if (!h) return true;
+  if (!h || h.includes("%")) return true;
   if (
     h === "localhost" ||
     h.endsWith(".localhost") ||
@@ -232,6 +232,7 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
         "Accept-Language": "ja,ko;q=0.9,en;q=0.8"
       },
       timeout: 10000,
+      signal: AbortSignal.timeout(10000),
       maxRedirects: 5,
       maxContentLength: MAX_HTML_BYTES,
       responseType: "arraybuffer",

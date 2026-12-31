@@ -407,7 +407,8 @@ export function findRelatedOwnedEntries(
   const matched: OwnedEntry[] = [];
   for (const entry of index.entries) {
     if (seenPaths.has(entry.relativePath)) continue;
-    const haystack = `${entry.relativePath} ${entry.rawName}`.toLowerCase();
+    // 맥에서 만든 이름은 "が"가 か+゛로 풀려 있어, 검색어와 같은 모양으로 맞춘 뒤 비교한다.
+    const haystack = `${entry.relativePath} ${entry.rawName}`.normalize("NFKC").toLowerCase();
     if (terms.some(term => haystack.includes(term))) {
       seenPaths.add(entry.relativePath);
       matched.push(entry);

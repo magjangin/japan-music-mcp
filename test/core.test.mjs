@@ -187,3 +187,10 @@ test("inspectBgmSite scopes platform clues to finalUrl hostname and prefers requ
     axios.defaults.adapter = prevAdapter;
   }
 });
+
+test("보유 곡을 확인하지 못하면 경고를 남긴다", () => {
+  const missing = scanOwnedLibrary(join(tmpdir(), "없는-폴더-japan-vocal-bgm"));
+  assert.equal(missing.scanned, false);
+  assert.match(missing.warning, /찾지 못해/);
+  assert.match(scanOwnedLibrary("C:\\..\\x").warning, /차단/);
+});

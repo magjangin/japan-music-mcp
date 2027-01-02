@@ -144,3 +144,28 @@ test("inspectBgmSite scopes platform clues to finalUrl hostname and prefers requ
     axios.defaults.adapter = prevAdapter;
   }
 });
+
+test("반주만 있는 페이지를 보컬 곡이라 하지 않고, 상업 이용 금지면 그대로 권하지 않는다", async () => {
+  const prevAdapter = axios.defaults.adapter;
+  const inspect = async body => {
+    axios.defaults.adapter = async config => ({
+      data: Buffer.from(`<html><title>t</title><body>${body}</body></html>`, "utf8"),
+      status: 200, statusText: "", headers: { "content-type": "text/html; charset=utf-8" }, config,
+      request: { res: { responseUrl: "https://example.jp/" } }
+    });
+    return inspectBgmSite("https://example.jp/");
+  };
+  try {
+    for (const body of ["伴奏とカラオケ音源", "オフボーカルのみ", "ボーカルなしのBGM"]) {
+      const res = await inspect(body);
+      assert.deepEqual([res.isLikelyVocalBgm, res.vocalClues], [false, ["인스트/오프보컬 제공"]], body);
+      assert.match(res.recommendation, /배경 악기/);
+    }
+    const both = await inspect("女性ボーカル曲。オフボーカル版あり");
+    assert.deepEqual([both.isLikelyVocalBgm, both.vocalClues.length], [true, 2]);
+    assert.match((await inspect("女性ボーカル 商用不可")).recommendation, /상업 이용 금지/);
+    assert.match((await inspect("女性ボーカル 商用OK")).recommendation, /적합합니다/);
+  } finally {
+    axios.defaults.adapter = prevAdapter;
+  }
+});

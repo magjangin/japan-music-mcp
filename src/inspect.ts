@@ -272,6 +272,90 @@ export function decodeHtmlBuffer(data: unknown, contentTypeHeader?: string): str
   }
 }
 
+const OFF_VOCAL_CLUE = "인스트/오프보컬 제공";
+const PROHIBITED_CLUE = "상업적 이용 불가/비영리 한정 명시";
+
+const VOCAL_PATTERNS = [
+  { pattern: /ボーカル|ヴォーカル/i, label: "보컬(ボーカル) 표기" },
+  { pattern: /歌入り|歌もの/i, label: "노래 수록(歌入り/歌もの)" },
+  { pattern: /初音ミク|ピアプロ|\bpiapro\b|ボカロ|\bvocaloid\b/i, label: "보컬로이드/하츠네 미쿠 연관" },
+  { pattern: /コーラス|合唱|\bhumming\b/i, label: "코러스/합창 포함" }
+];
+const OFF_VOCAL_REGEX = /オフ[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)|\boff[\s_-]?vocal\b|\binst\.?\b|\binstrumental\b|カラオケ|伴奏/i;
+const OFF_VOCAL_WORD_REGEX = /オフ[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)/gi;
+
+/** 음원 주소(<audio src>, <source src>, <a href="….mp3">)를 다섯 개까지. */
+function collectAudioLinks($: ReturnType<typeof loadHtml>, baseUrl: string): string[] {
+  const links = new Set<string>();
+  $("audio, source, a").each((_, el) => {
+    if (links.size >= 5) return false;
+    const src = $(el).attr("src") || $(el).attr("href") || "";
+    if (!AUDIO_EXT_REGEX.test(src)) return;
+    try {
+      const url = new URL(src, baseUrl);
+      if (url.protocol === "http:" || url.protocol === "https:") links.add(url.href);
+    } catch {}
+  });
+  return Array.from(links);
+}
+
+/** "オフボーカル"·"ボーカルなし"(보컬 없음)에 든 "ボーカル"를 보컬 표기로 세지 않는다. */
+function collectVocalClues(bodyText: string): string[] {
+  const withoutOffVocal = bodyText.replace(OFF_VOCAL_WORD_REGEX, " ");
+  const clues = VOCAL_PATTERNS.filter(({ pattern }) => pattern.test(withoutOffVocal)).map(({ label }) => label);
+  if (OFF_VOCAL_REGEX.test(bodyText)) clues.push(OFF_VOCAL_CLUE);
+  return clues;
+}
+
+/** 상업 이용 단서(금지·허용·안내 구분)와 잘 알려진 사이트의 조건. */
+function collectCommercialUseClues(bodyText: string, pageUrl: string): string[] {
+  const clues: string[] = [];
+  const isProhibited = /商用利用不可|商用利用禁止|商用不可|非営利のみ|非商用のみ|営利目的での使用(は)?禁止|営利利用禁止|営利不可/i.test(bodyText);
+  const isAllowed = /商用利用(可|可能|OK|無料)|商業利用(可|可能|OK)|営利利用(可|OK|可能)|商用OK/i.test(bodyText);
+  if (isProhibited) clues.push(PROHIBITED_CLUE);
+  if (isAllowed) {
+    clues.push("상업적 이용 허용(商用利用OK) 명시");
+  } else if (!isProhibited && /商用利用について|商業利用について/i.test(bodyText)) {
+    clues.push("상업적 이용 안내 문구 발견(세부 조건 확인 필요)");
+  }
+
+  let host = "";
+  try {
+    host = new URL(pageUrl).hostname.toLowerCase().replace(/\.+$/, "");
+  } catch {}
+  const isSite = (domain: string) => host === domain || host.endsWith(`.${domain}`);
+  if (isSite("audiostock.jp")) {
+    clues.push("Audiostock: 라이선스 구매 시 완전한 상업 이용 가능 (저작권 침해 보장)");
+  }
+  if (isSite("dova-s.jp") || isSite("opentracks.com")) {
+    clues.push("DOVA-SYNDROME (OpenTracks): 유튜브 수익화 및 기본 상업 이용 무료 허용");
+  }
+  if (isSite("piapro.jp")) {
+    clues.push("piapro: PCL(피아프로 캐릭터 라이선스) 준수 및 작곡가의 상업 이용 허용 여부(営利/非営利) 개별 확인 필요");
+  }
+  return clues;
+}
+
+/** 크레딧 표기 단서. 필수와 불필요가 섞여 있으면 필수를 앞세운다. */
+function collectCreditClues(bodyText: string): string[] {
+  const required = /クレジット(表記)?必須|表記が必要|クレジットを記載/i.test(bodyText);
+  const optional = /クレジット表記(は)?不要|クレジット不要|リンク不要|クレジット任意/i.test(bodyText);
+  if (required) {
+    return [optional ? "크레딧 표기 필수(일부 예외/불필요 문구 혼재 — 상세 규약 확인)" : "크레딧 표기 필수"];
+  }
+  if (optional) return ["크레딧 표기 불필요(任意/不要)"];
+  return /クレジット表記/i.test(bodyText) ? ["크레딧 표기 관련 규약 있음"] : [];
+}
+
+function recommend(result: SiteInspectionResult): string {
+  if (!result.isLikelyVocalBgm) {
+    return "보컬보다는 배경 악기 트랙 위주입니다. 다른 카테고리를 확인하거나 search_vocal_bgm_sites로 보컬 전용 쿼리를 다시 시도하세요.";
+  }
+  return result.commercialUseClues.includes(PROHIBITED_CLUE)
+    ? "보컬 음원이지만 상업 이용 금지 문구가 있습니다. 수익을 내는 영상이나 게임에 쓰기 전에 이용 규약을 직접 확인하세요."
+    : "영상/게임 BGM으로 보컬 음원을 적용하기에 적합합니다. 다운로드 및 라이선스 조건을 확인하세요.";
+}
+
 /**
  * 특정 BGM 사이트 또는 상세 페이지 URL을 직접 크롤링하여
  * 보컬 유무, 상업적 이용 가능 여부, 크레딧 조건, 오디오 링크 등을 심층 분석
@@ -330,95 +414,16 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
     $("script, style, noscript").remove();
     result.pageTitle = $("title").text().trim() || $("h1").first().text().trim();
 
-    // 1. 오디오 링크 수집 (<audio src>, <source src>, a[href$=".mp3" / ".wav"])
-    const seenAudioLinks = new Set<string>();
-    $("audio, source, a").each((_, el) => {
-      if (result.audioLinks.length >= 5) return false;
-      const src = $(el).attr("src") || $(el).attr("href") || "";
-      if (AUDIO_EXT_REGEX.test(src)) {
-        try {
-          const parsedAudio = new URL(src, finalUrl);
-          if (parsedAudio.protocol !== "http:" && parsedAudio.protocol !== "https:") return;
-          const absoluteUrl = parsedAudio.href;
-          if (!seenAudioLinks.has(absoluteUrl)) {
-            seenAudioLinks.add(absoluteUrl);
-            result.audioLinks.push(absoluteUrl);
-          }
-        } catch {}
-      }
-    });
-
     const bodyText = $("body").text();
+    result.audioLinks = collectAudioLinks($, finalUrl);
+    result.vocalClues = collectVocalClues(bodyText);
+    result.isLikelyVocalBgm = result.vocalClues.some(clue => clue !== OFF_VOCAL_CLUE);
+    result.commercialUseClues = collectCommercialUseClues(bodyText, finalUrl);
+    result.creditClues = collectCreditClues(bodyText);
 
-    // 2. 보컬 관련 단서 수집 (inst 단어 경계 정밀화, /g 플래그 제거)
-    const vocalPatterns = [
-      { pattern: /ボーカル|ヴォーカル/i, label: "보컬(ボーカル) 표기" },
-      { pattern: /歌入り|歌もの/i, label: "노래 수록(歌入り/歌もの)" },
-      { pattern: /初音ミク|ピアプロ|\bpiapro\b|ボカロ|\bvocaloid\b/i, label: "보컬로이드/하츠네 미쿠 연관" },
-      { pattern: /コーラス|合唱|\bhumming\b/i, label: "코러스/합창 포함" },
-      { pattern: /オフボーカル|\boff[\s_-]?vocal\b|\binst\.?\b|\binstrumental\b|カラオケ|伴奏/i, label: "인스트/오프보컬 제공" }
-    ];
-
-    for (const vp of vocalPatterns) {
-      if (vp.pattern.test(bodyText)) {
-        result.vocalClues.push(vp.label);
-      }
-    }
-    result.isLikelyVocalBgm = result.vocalClues.length > 0;
-
-    // 3. 상업적 이용 단서 수집 (금지·허용·안내 구분)
-    const isProhibited = /商用利用不可|商用利用禁止|商用不可|非営利のみ|非商用のみ|営利目的での使用(は)?禁止|営利利用禁止|営利不可/i.test(bodyText);
-    const isAllowed = /商用利用(可|可能|OK|無料)|商業利用(可|可能|OK)|営利利用(可|OK|可能)|商用OK/i.test(bodyText);
-    if (isProhibited) {
-      result.commercialUseClues.push("상업적 이용 불가/비영리 한정 명시");
-    }
-    if (isAllowed) {
-      result.commercialUseClues.push("상업적 이용 허용(商用利用OK) 명시");
-    } else if (!isProhibited && /商用利用について|商業利用について/i.test(bodyText)) {
-      result.commercialUseClues.push("상업적 이용 안내 문구 발견(세부 조건 확인 필요)");
-    }
-
-    let finalHost = "";
-    try {
-      finalHost = new URL(finalUrl).hostname.toLowerCase().replace(/\.+$/, "");
-    } catch {}
-    const isHostOrSubdomain = (domain: string) => finalHost === domain || finalHost.endsWith(`.${domain}`);
-
-    if (isHostOrSubdomain("audiostock.jp")) {
-      result.commercialUseClues.push("Audiostock: 라이선스 구매 시 완전한 상업 이용 가능 (저작권 침해 보장)");
-    }
-    if (isHostOrSubdomain("dova-s.jp") || isHostOrSubdomain("opentracks.com")) {
-      result.commercialUseClues.push("DOVA-SYNDROME (OpenTracks): 유튜브 수익화 및 기본 상업 이용 무료 허용");
-    }
-    if (isHostOrSubdomain("piapro.jp")) {
-      result.commercialUseClues.push("piapro: PCL(피아프로 캐릭터 라이선스) 준수 및 작곡가의 상업 이용 허용 여부(営利/非営利) 개별 확인 필요");
-    }
-
-    // 4. 크레딧 표기 단서 수집 (혼재 시 필수 우선)
-    const creditRequired = /クレジット(表記)?必須|表記が必要|クレジットを記載/i.test(bodyText);
-    const creditOptional = /クレジット表記(は)?不要|クレジット不要|リンク不要|クレジット任意/i.test(bodyText);
-    if (creditRequired) {
-      result.creditClues.push(
-        creditOptional
-          ? "크레딧 표기 필수(일부 예외/불필요 문구 혼재 — 상세 규약 확인)"
-          : "크레딧 표기 필수"
-      );
-    } else if (creditOptional) {
-      result.creditClues.push("크레딧 표기 불필요(任意/不要)");
-    } else if (/クレジット表記/i.test(bodyText)) {
-      result.creditClues.push("크레딧 표기 관련 규약 있음");
-    }
-
-    // 요약 & 추천 구성
     result.summary = `[${result.pageTitle}] 분석 결과: 보컬 단서 ${result.vocalClues.length}개 발견. ` +
       (result.isLikelyVocalBgm ? "보컬/노래/코러스가 포함된 음원 사이트/페이지로 확인됨." : "순수 배경음(BGM) 위주일 가능성이 높음.");
-
-    if (result.isLikelyVocalBgm) {
-      result.recommendation = "영상/게임 BGM으로 보컬 음원을 적용하기에 적합합니다. 다운로드 및 라이선스 조건을 확인하세요.";
-    } else {
-      result.recommendation = "보컬보다는 배경 악기 트랙 위주입니다. 다른 카테고리를 확인하거나 search_vocal_bgm_sites로 보컬 전용 쿼리를 다시 시도하세요.";
-    }
-
+    result.recommendation = recommend(result);
   } catch (error: any) {
     const status = error?.response?.status;
     result.error = `사이트 접근 및 분석 중 오류 발생${status ? ` (HTTP ${status})` : ""}: ${error?.message || String(error)}`;

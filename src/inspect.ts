@@ -10,7 +10,7 @@ const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKi
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
 const AUDIO_CONTENT_TYPE_REGEX = /^audio\/|^application\/octet-stream/i;
-const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|m4a)(\?.*)?$/i;
+const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|m4a)(?:[?#].*)?$/i;
 
 function isPrivateIpv4(a: number, b: number, c: number = 0, d: number = 0): boolean {
   if ([a, b, c, d].some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
@@ -182,7 +182,9 @@ export function assertSafeRedirect(options: {
   const protocol = options.protocol || "https:";
   const formattedHost = targetHost.includes(":") && !targetHost.startsWith("[") ? `[${targetHost}]` : targetHost;
   const portSuffix = options.hostname && options.port ? `:${options.port}` : "";
-  assertPublicHttpUrl(`${protocol}//${formattedHost}${portSuffix}${options.path || "/"}`);
+  const rawPath = options.path || "/";
+  const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  assertPublicHttpUrl(`${protocol}//${formattedHost}${portSuffix}${normalizedPath}`);
 }
 
 function safeDnsLookup(
@@ -281,15 +283,15 @@ const VOCAL_PATTERNS = [
   { pattern: /初音ミク|ピアプロ|\bpiapro\b|ボカロ|\bvocaloid\b/i, label: "보컬로이드/하츠네 미쿠 연관" },
   { pattern: /コーラス|合唱|\bhumming\b/i, label: "코러스/합창 포함" }
 ];
-const OFF_VOCAL_REGEX = /オフ[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)|\boff[\s_-]?vocal\b|\binst\.?\b|\binstrumental\b|カラオケ|伴奏/i;
-const OFF_VOCAL_WORD_REGEX = /オフ[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)/gi;
+const OFF_VOCAL_REGEX = /(?:オフ|ノン|無)[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)|\boff[\s_-]?vocal\b|\binst\.?\b|\binstrumental\b|カラオケ|伴奏/i;
+const OFF_VOCAL_WORD_REGEX = /(?:オフ|ノン|無)[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)/gi;
 
 /** 음원 주소(<audio src>, <source src>, <a href="….mp3">)를 다섯 개까지. */
 function collectAudioLinks($: ReturnType<typeof loadHtml>, baseUrl: string): string[] {
   const links = new Set<string>();
   $("audio, source, a").each((_, el) => {
     if (links.size >= 5) return false;
-    const src = $(el).attr("src") || $(el).attr("href") || "";
+    const src = ($(el).attr("src") || $(el).attr("href") || "").trim();
     if (!AUDIO_EXT_REGEX.test(src)) return;
     try {
       const url = new URL(src, baseUrl);
@@ -299,7 +301,7 @@ function collectAudioLinks($: ReturnType<typeof loadHtml>, baseUrl: string): str
   return Array.from(links);
 }
 
-/** "オフボーカル"·"ボーカルなし"(보컬 없음)에 든 "ボーカル"를 보컬 표기로 세지 않는다. */
+/** "オフボーカル"·"ノンボーカル"·"ボーカルなし"(보컬 없음)에 든 "ボーカル"를 보컬 표기로 세지 않는다. */
 function collectVocalClues(bodyText: string): string[] {
   const withoutOffVocal = bodyText.replace(OFF_VOCAL_WORD_REGEX, " ");
   const clues = VOCAL_PATTERNS.filter(({ pattern }) => pattern.test(withoutOffVocal)).map(({ label }) => label);
@@ -310,8 +312,8 @@ function collectVocalClues(bodyText: string): string[] {
 /** 상업 이용 단서(금지·허용·안내 구분)와 잘 알려진 사이트의 조건. */
 function collectCommercialUseClues(bodyText: string, pageUrl: string): string[] {
   const clues: string[] = [];
-  const isProhibited = /商用利用不可|商用利用禁止|商用不可|非営利のみ|非商用のみ|営利目的での使用(は)?禁止|営利利用禁止|営利不可/i.test(bodyText);
-  const isAllowed = /商用利用(可|可能|OK|無料)|商業利用(可|可能|OK)|営利利用(可|OK|可能)|商用OK/i.test(bodyText);
+  const isProhibited = /商用(?:利用)?(?:は|：|:|\s)*(?:不可|禁止|NG|できません|出来ません)|商用利用可能では(?:ありません|ない)|非営利(?:のみ|限定)|非商用(?:のみ|限定)|営利(?:目的での使用|利用)(?:は|：|:|\s)*(?:禁止|不可)|営利不可/i.test(bodyText);
+  const isAllowed = /(?:商用利用|商業利用|営利利用)(?:可能|可(?!能)|OK|無料)(?!では(?:ありません|ない))|商用OK(?!では(?:ありません|ない))/i.test(bodyText);
   if (isProhibited) clues.push(PROHIBITED_CLUE);
   if (isAllowed) {
     clues.push("상업적 이용 허용(商用利用OK) 명시");

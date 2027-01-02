@@ -62,8 +62,10 @@ test("assertSafeRedirect blocks auth, private targets, and unbracketed IPv6 loop
   assert.throws(() => assertSafeRedirect({ hostname: "::1", protocol: "http:", path: "/" }));
   assert.throws(() => assertSafeRedirect({ hostname: "127.0.0.1", protocol: "http:", path: "/" }));
   assert.throws(() => assertSafeRedirect({ hostname: "localhost", port: 8080, protocol: "http:", path: "/" }));
+  assert.throws(() => assertSafeRedirect({ hostname: "127.0.0.1", protocol: "http:", path: "admin" }));
   assert.throws(() => assertSafeRedirect({ href: "http://foo.localhost./admin" }));
   assert.doesNotThrow(() => assertSafeRedirect({ href: "https://opentracks.com/bgm?vocal=1" }));
+  assert.doesNotThrow(() => assertSafeRedirect({ hostname: "opentracks.com", protocol: "https:", path: "bgm?vocal=1" }));
 });
 
 test("decodeHtmlBuffer decodes UTF-8, Shift_JIS header, and EUC-JP meta charset", () => {
@@ -156,7 +158,7 @@ test("반주만 있는 페이지를 보컬 곡이라 하지 않고, 상업 이�
     return inspectBgmSite("https://example.jp/");
   };
   try {
-    for (const body of ["伴奏とカラオケ音源", "オフボーカルのみ", "ボーカルなしのBGM"]) {
+    for (const body of ["伴奏とカラオケ音源", "オフボーカルのみ", "ボーカルなしのBGM", "ノンボーカル楽曲", "無ボーカル版"]) {
       const res = await inspect(body);
       assert.deepEqual([res.isLikelyVocalBgm, res.vocalClues], [false, ["인스트/오프보컬 제공"]], body);
       assert.match(res.recommendation, /배경 악기/);
@@ -164,7 +166,13 @@ test("반주만 있는 페이지를 보컬 곡이라 하지 않고, 상업 이�
     const both = await inspect("女性ボーカル曲。オフボーカル版あり");
     assert.deepEqual([both.isLikelyVocalBgm, both.vocalClues.length], [true, 2]);
     assert.match((await inspect("女性ボーカル 商用不可")).recommendation, /상업 이용 금지/);
+    assert.match((await inspect("女性ボーカル 商用利用は不可")).recommendation, /상업 이용 금지/);
+    const negatedAllow = await inspect("女性ボーカル 商用利用可能ではありません");
+    assert.ok(negatedAllow.commercialUseClues.some(c => c.includes("불가")));
+    assert.ok(!negatedAllow.commercialUseClues.some(c => c.includes("허용")));
     assert.match((await inspect("女性ボーカル 商用OK")).recommendation, /적합합니다/);
+    const audioRes = await inspect('<a href="  https://example.jp/track.mp3#t=10  ">listen</a>');
+    assert.deepEqual(audioRes.audioLinks, ["https://example.jp/track.mp3#t=10"]);
   } finally {
     axios.defaults.adapter = prevAdapter;
   }

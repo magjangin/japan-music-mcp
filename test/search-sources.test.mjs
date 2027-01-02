@@ -72,3 +72,14 @@ test("보유 음원 폴더 경고가 있으면 warnings에도 알리고, exclude
   assert.equal(skipped.libraryScan?.warning, undefined);
   assert.deepEqual(skipped.warnings, []);
 });
+
+test("script 안의 결과 없음 문구로 차단 화면을 놓치지 않고, 전각 영문 검색어도 Piapro를 조회한다", async () => {
+  serve({ yahoo: '<script>const empty = "見つかりませんでした";</script><div>アクセス制限</div>' });
+  const blocked = await search("스크립트 오탐 확인");
+  assert.match(blocked.warnings.join(), /Yahoo! Japan 검색 실패/);
+
+  serve();
+  const fw = await search("ｍｉｋｕ");
+  assert.ok(asked.some(u => u.includes("piapro.jp/search/audio/?kw=miku")));
+  assert.ok(fw.results.some(x => x.url === "https://piapro.jp/t/ja9O"));
+});

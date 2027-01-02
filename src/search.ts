@@ -35,12 +35,31 @@ const VOCAL_KEYWORDS = [
   "vocal", "vocaloid", "piapro", "コーラス", "オフボーカル", "インスト",
   "d-elf", "conte-de-fees", "tomozo", "こんとどぅふぇ"
 ];
+const VOCAL_KEYWORDS_LOWER = VOCAL_KEYWORDS.map(kw => [kw, kw.toLowerCase()] as const);
 
 // 검색 결과에서 제외할 시스템/포털/광고 도메인
 const IGNORED_DOMAINS = [
   "yahoo.co.jp", "yahoo-net.jp", "lycorp.co.jp", "support.yahoo",
   "youtube.com/watch", "google.com", "bing.com", "twitter.com", "x.com"
 ];
+const IGNORED_DOMAIN_RULES = IGNORED_DOMAINS.map(d => {
+  const slashIdx = d.indexOf("/");
+  return slashIdx !== -1
+    ? { host: d.slice(0, slashIdx), path: d.slice(slashIdx) }
+    : { host: d, path: "" };
+});
+
+const CATALOG_MATCHERS = JAPAN_VOCAL_BGM_SITES.map(site => ({
+  site,
+  nameLower: site.name.toLowerCase(),
+  urlLower: site.url.toLowerCase(),
+  tagMatchers: site.tags.map(tag => {
+    const lowerTag = tag.toLowerCase();
+    return /^[a-z0-9]{1,3}$/.test(lowerTag)
+      ? new RegExp(`(?<![a-z0-9])${lowerTag}(?![a-z0-9])`, "i")
+      : lowerTag;
+  })
+}));
 
 function normalizeUrlKey(rawUrl: string): string {
   try {
@@ -65,14 +84,9 @@ export function matchKnownPlatform(href: string) {
 export function isIgnoredUrl(parsed: URL): boolean {
   const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
   const path = parsed.pathname.toLowerCase();
-  return IGNORED_DOMAINS.some(d => {
-    const slashIdx = d.indexOf("/");
-    if (slashIdx !== -1) {
-      const dHost = d.slice(0, slashIdx);
-      const dPath = d.slice(slashIdx);
-      return (host === dHost || host.endsWith(`.${dHost}`)) && path.startsWith(dPath);
-    }
-    return host === d || host.endsWith(`.${d}`);
+  return IGNORED_DOMAIN_RULES.some(rule => {
+    const hostMatch = host === rule.host || host.endsWith(`.${rule.host}`);
+    return rule.path ? hostMatch && path.startsWith(rule.path) : hostMatch;
   });
 }
 
@@ -115,6 +129,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
 
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
   const $ = loadHtml(html);
+  $("script, style, noscript").remove();
 
   const pushCard = (href: string, titleText: string, snippetText: string) => {
     if (results.length >= limit) return;
@@ -125,7 +140,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
       return;
     }
     if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || isIgnoredUrl(parsed)) return;
-    const cleanTitle = titleText.split("https:")[0].split("http:")[0].trim();
+    const cleanTitle = titleText.split("https:")[0].split("http:")[0].replace(/\s+/g, " ").trim();
     if (cleanTitle.length <= 3) return;
 
     const key = normalizeUrlKey(href);
@@ -133,7 +148,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
     seenKeys.add(key);
 
     const fullText = `${cleanTitle} ${snippetText} ${href}`.toLowerCase();
-    const matched = VOCAL_KEYWORDS.filter(kw => fullText.includes(kw.toLowerCase()));
+    const matched = VOCAL_KEYWORDS_LOWER.filter(([, lower]) => fullText.includes(lower)).map(([kw]) => kw);
     const matchedPlatform = matchKnownPlatform(href);
 
     results.push({
@@ -196,13 +211,14 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
   const $ = loadHtml(html);
+  $("script, style, noscript").remove();
 
   if (!/検索結果/.test($("body").text())) {
     throw new Error("검색 결과 대신 다른 화면이 돌아왔습니다(주소나 화면이 바뀌었을 수 있음)");
   }
   $("a[href*='/t/']").each((_, el) => {
     if (results.length >= limit) return false;
-    const title = $(el).text().trim();
+    const title = $(el).text().replace(/\s+/g, " ").trim();
     const href = $(el).attr("href");
     if (title && href) {
       let parsedUrl: URL;
@@ -234,7 +250,7 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
 async function searchDova(keyword: string, limit: number = 3): Promise<SearchSiteResult[]> {
   const collected: Array<SearchSiteResult & { score: number }> = [];
   const seenUrls = new Set<string>();
-  const tokens = keyword.toLowerCase().split(/\s+/).filter(t => t.length >= 2);
+  const tokens = keyword.normalize("NFKC").toLowerCase().split(/\s+/).filter(t => t.length >= 2);
   const url = `https://opentracks.com/bgm?vocal=1`;
   const res = await axios.get(url, {
     headers: { "User-Agent": DEFAULT_USER_AGENT },
@@ -250,9 +266,10 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
   });
   const html = decodeHtmlBuffer(res.data, String(res.headers?.["content-type"] || ""));
   const $ = loadHtml(html);
+  $("script, style, noscript").remove();
 
   $("a[href*='/bgm/detail/']").each((_, el) => {
-    const title = $(el).text().trim();
+    const title = $(el).text().replace(/\s+/g, " ").trim();
     const href = $(el).attr("href");
     if (title && href) {
       let parsedUrl: URL;
@@ -283,14 +300,6 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
   if (collected.length === 0) throw new Error("보컬 곡 목록을 찾지 못했습니다(화면이 바뀌었을 수 있음)");
   collected.sort((a, b) => b.score - a.score);
   return collected.slice(0, limit).map(({ score: _score, ...rest }) => rest);
-}
-
-function matchesTag(lowerQuery: string, tag: string): boolean {
-  const lowerTag = tag.toLowerCase();
-  if (/^[a-z0-9]{1,3}$/.test(lowerTag)) {
-    return new RegExp(`(?<![a-z0-9])${lowerTag}(?![a-z0-9])`, "i").test(lowerQuery);
-  }
-  return lowerQuery.includes(lowerTag);
 }
 
 /**
@@ -340,18 +349,19 @@ export async function searchVocalBgmSitesWithMeta(
     return applyPostFilter(cached.data.results, cached.data.warnings, true);
   }
 
-  const lowerQuery = cleanQuery.toLowerCase();
+  const normalizedQuery = cleanQuery.normalize("NFKC");
+  const lowerQuery = normalizedQuery.toLowerCase();
   const warnings: string[] = [];
   const allResults: SearchSiteResult[] = [];
   const fetchCount = Math.min(20, cleanLimit + 6);
 
-  const shouldSearchPiapro = /ミク|ボカロ|初音|vocaloid|piapro|보컬로이드|미쿠/i.test(cleanQuery);
-  const piaproKw = extractPiaproKeyword(cleanQuery);
+  const shouldSearchPiapro = /ミク|ボカロ|初音|vocaloid|\bmiku\b|piapro|보컬로이드|미쿠/i.test(normalizedQuery);
+  const piaproKw = extractPiaproKeyword(normalizedQuery);
 
   const [yahooRes, piaproRes, dovaRes] = await Promise.allSettled([
     searchYahooJapan(cleanQuery, fetchCount),
     shouldSearchPiapro ? searchPiapro(piaproKw, 5) : Promise.resolve([] as SearchSiteResult[]),
-    searchDova(cleanQuery, 5)
+    searchDova(normalizedQuery, 5)
   ]);
 
   if (yahooRes.status === "fulfilled") {
@@ -361,13 +371,13 @@ export async function searchVocalBgmSitesWithMeta(
   }
 
   // 카탈로그의 핵심 명소 사이트 매칭 보강
-  for (const site of JAPAN_VOCAL_BGM_SITES) {
-    const isMatched = site.name.toLowerCase().includes(lowerQuery) ||
-      site.url.toLowerCase().includes(lowerQuery) ||
-      site.tags.some(t => matchesTag(lowerQuery, t)) ||
-      (lowerQuery.includes("d-elf") && site.url.includes("d-elf")) ||
-      (lowerQuery.includes("conte") && site.url.includes("conte-de-fees")) ||
-      (lowerQuery.includes("tomozo") && site.url.includes("tomozo"));
+  for (const { site, nameLower, urlLower, tagMatchers } of CATALOG_MATCHERS) {
+    const isMatched = nameLower.includes(lowerQuery) ||
+      urlLower.includes(lowerQuery) ||
+      tagMatchers.some(matcher => typeof matcher === "string" ? lowerQuery.includes(matcher) : matcher.test(lowerQuery)) ||
+      (lowerQuery.includes("d-elf") && urlLower.includes("d-elf")) ||
+      (lowerQuery.includes("conte") && urlLower.includes("conte-de-fees")) ||
+      (lowerQuery.includes("tomozo") && urlLower.includes("tomozo"));
 
     if (isMatched) {
       allResults.push({

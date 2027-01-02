@@ -90,10 +90,17 @@ export function isIgnoredUrl(parsed: URL): boolean {
   });
 }
 
+const PIAPRO_TRIGGER_REGEX = /ミク|ボカロ|初音|vocaloid|\bmiku\b|piapro|보컬로이드|미쿠/i;
+const PIAPRO_STRIP_REGEX = /フリーBGM|フリー音楽|BGM|無料|商用利用可?|ボーカル|歌入り|歌もの/gi;
+const YAHOO_BGM_PRESENT_REGEX = /bgm|フリー/i;
+const YAHOO_NO_RESULTS_REGEX = /見つかりませんでした/;
+const PIAPRO_RESULT_HEADER_REGEX = /検索結果/;
+const WHITESPACE_REGEX = /\s+/g;
+
 function extractPiaproKeyword(query: string): string {
   const cleaned = query
-    .replace(/フリーBGM|フリー音楽|BGM|無料|商用利用可?|ボーカル|歌入り|歌もの/gi, " ")
-    .replace(/\s+/g, " ")
+    .replace(PIAPRO_STRIP_REGEX, " ")
+    .replace(WHITESPACE_REGEX, " ")
     .trim();
   return cleaned || "ミク";
 }
@@ -106,7 +113,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
   const seenKeys = new Set<string>();
 
   let formattedQuery = query;
-  if (!query.includes("BGM") && !query.includes("フリー")) {
+  if (!YAHOO_BGM_PRESENT_REGEX.test(query.normalize("NFKC"))) {
     formattedQuery = `フリーBGM ${query}`;
   }
 
@@ -147,7 +154,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
 
-    const fullText = `${cleanTitle} ${snippetText} ${href}`.toLowerCase();
+    const fullText = `${cleanTitle} ${snippetText} ${href}`.normalize("NFKC").toLowerCase();
     const matched = VOCAL_KEYWORDS_LOWER.filter(([, lower]) => fullText.includes(lower)).map(([kw]) => kw);
     const matchedPlatform = matchKnownPlatform(href);
 
@@ -183,7 +190,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
   }
 
   // 차단·점검 화면도 200으로 온다. 결과가 정말 없다는 문구가 없으면 "없음"이 아니라 실패로 알린다.
-  if (results.length === 0 && $(".sw-CardBase").length === 0 && !/見つかりませんでした/.test($("body").text())) {
+  if (results.length === 0 && $(".sw-CardBase").length === 0 && !YAHOO_NO_RESULTS_REGEX.test($("body").text())) {
     throw new Error("검색 결과 대신 다른 화면이 돌아왔습니다(일시 차단이나 화면 변경일 수 있음)");
   }
   return results;
@@ -213,7 +220,7 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
   const $ = loadHtml(html);
   $("script, style, noscript").remove();
 
-  if (!/検索結果/.test($("body").text())) {
+  if (!PIAPRO_RESULT_HEADER_REGEX.test($("body").text())) {
     throw new Error("검색 결과 대신 다른 화면이 돌아왔습니다(주소나 화면이 바뀌었을 수 있음)");
   }
   $("a[href*='/t/']").each((_, el) => {
@@ -282,7 +289,7 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
       const fullUrl = parsedUrl.href;
       if (!seenUrls.has(fullUrl)) {
         seenUrls.add(fullUrl);
-        const lower = title.toLowerCase();
+        const lower = title.normalize("NFKC").toLowerCase();
         const score = tokens.reduce((acc, tk) => acc + (lower.includes(tk) ? 1 : 0), 0);
         collected.push({
           title: `[OpenTracks/DOVA 歌もの] ${title}`,
@@ -345,8 +352,11 @@ export async function searchVocalBgmSitesWithMeta(
   const cacheKey = `${cleanQuery.normalize("NFC").toLowerCase()}::${cleanLimit}`;
 
   const cached = searchCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-    return applyPostFilter(cached.data.results, cached.data.warnings, true);
+  if (cached) {
+    if (Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+      return applyPostFilter(cached.data.results, cached.data.warnings, true);
+    }
+    searchCache.delete(cacheKey);
   }
 
   const normalizedQuery = cleanQuery.normalize("NFKC");
@@ -355,7 +365,7 @@ export async function searchVocalBgmSitesWithMeta(
   const allResults: SearchSiteResult[] = [];
   const fetchCount = Math.min(20, cleanLimit + 6);
 
-  const shouldSearchPiapro = /ミク|ボカロ|初音|vocaloid|\bmiku\b|piapro|보컬로이드|미쿠/i.test(normalizedQuery);
+  const shouldSearchPiapro = PIAPRO_TRIGGER_REGEX.test(normalizedQuery);
   const piaproKw = extractPiaproKeyword(normalizedQuery);
 
   const [yahooRes, piaproRes, dovaRes] = await Promise.allSettled([

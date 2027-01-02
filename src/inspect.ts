@@ -10,7 +10,9 @@ const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKi
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
 const AUDIO_CONTENT_TYPE_REGEX = /^audio\/|^application\/octet-stream/i;
+const NON_HTML_CONTENT_TYPE_REGEX = /^(?:image|video|font)\/|^application\/(?:pdf|zip|x-rar(?:-compressed)?|x-7z-compressed|gzip|x-tar|wasm)(?:$|[;\s])/i;
 const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|m4a)(?:[?#].*)?$/i;
+const WHITESPACE_REGEX = /\s+/g;
 
 function isPrivateIpv4(a: number, b: number, c: number = 0, d: number = 0): boolean {
   if ([a, b, c, d].some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
@@ -192,14 +194,14 @@ function safeDnsLookup(
   options: dns.LookupOptions | number,
   callback: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void
 ): void {
-  if (isPrivateOrLoopbackHost(hostname)) {
-    callback(new Error(`로컬/사설 네트워크 주소는 검사할 수 없습니다: ${hostname}`), "");
-    return;
-  }
   const opts: dns.LookupOptions = typeof options === "object" && options !== null
     ? options
     : { family: typeof options === "number" ? options : 0 };
   const wantsAll = Boolean(opts.all);
+  if (isPrivateOrLoopbackHost(hostname)) {
+    callback(new Error(`로컬/사설 네트워크 주소는 검사할 수 없습니다: ${hostname}`), wantsAll ? [] : "");
+    return;
+  }
 
   dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
     if (err) {
@@ -232,19 +234,28 @@ function normalizeCharset(raw?: string | null): string | null {
   if (!raw) return null;
   const cleaned = raw.trim().replace(/^["']|["']$/g, "").toLowerCase();
   if (!cleaned) return null;
-  if (cleaned === "shift_jis" || cleaned === "sjis" || cleaned === "x-sjis" || cleaned === "cp932" || cleaned === "windows-31j") {
+  if (cleaned === "shift_jis" || cleaned === "shift-jis" || cleaned === "sjis" || cleaned === "x-sjis" || cleaned === "cp932" || cleaned === "ms932" || cleaned === "windows-31j") {
     return "shift_jis";
   }
-  if (cleaned === "euc-jp" || cleaned === "eucjp") {
+  if (cleaned === "euc-jp" || cleaned === "euc_jp" || cleaned === "eucjp" || cleaned === "x-euc-jp") {
     return "euc-jp";
   }
-  if (cleaned === "iso-2022-jp") {
+  if (cleaned === "iso-2022-jp" || cleaned === "csiso2022jp") {
     return "iso-2022-jp";
   }
   if (cleaned === "utf8" || cleaned === "utf-8") {
     return "utf-8";
   }
+  if (cleaned === "utf-16le" || cleaned === "utf16le") return "utf-16le";
+  if (cleaned === "utf-16be" || cleaned === "utf16be") return "utf-16be";
   return iconv.encodingExists(cleaned) ? cleaned : null;
+}
+
+function detectBomCharset(buf: Buffer): string | null {
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return "utf-8";
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return "utf-16le";
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) return "utf-16be";
+  return null;
 }
 
 export function decodeHtmlBuffer(data: unknown, contentTypeHeader?: string): string {
@@ -261,14 +272,23 @@ export function decodeHtmlBuffer(data: unknown, contentTypeHeader?: string): str
   let charset = normalizeCharset(headerMatch?.[1]);
 
   if (!charset) {
+    charset = detectBomCharset(buf);
+  }
+
+  if (!charset) {
     // HTML 앞부분(ASCII 범위)에서 meta charset 탐지
     const headAscii = buf.subarray(0, 4096).toString("latin1");
     const metaMatch = headAscii.match(/<meta[^>]+charset\s*=\s*["']?([a-zA-Z0-9_-]+)/i);
     charset = normalizeCharset(metaMatch?.[1]);
   }
 
+  const resolvedCharset = charset || "utf-8";
   try {
-    return iconv.decode(buf, charset || "utf-8");
+    // iconv-lite는 iso-2022-jp를 지원하지 않으므로 Node 내장 TextDecoder를 사용한다.
+    if (resolvedCharset === "iso-2022-jp") {
+      return new TextDecoder("iso-2022-jp").decode(buf);
+    }
+    return iconv.decode(buf, resolvedCharset);
   } catch {
     return buf.toString("utf-8");
   }
@@ -285,6 +305,12 @@ const VOCAL_PATTERNS = [
 ];
 const OFF_VOCAL_REGEX = /(?:オフ|ノン|無)[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)|\boff[\s_-]?vocal\b|\binst\.?\b|\binstrumental\b|カラオケ|伴奏/i;
 const OFF_VOCAL_WORD_REGEX = /(?:オフ|ノン|無)[\s・]?[ボヴ]ォ?ーカル|[ボヴ]ォ?ーカル(?:なし|無し|抜き)/gi;
+const COMMERCIAL_PROHIBITED_REGEX = /商[用業](?:利用)?(?:は|：|:|\s)*(?:不可|禁止|NG|できません|出来ません)|商[用業]利用(?:は)?可能では(?:ありません|ない)|非営利(?:のみ|限定)|非商用(?:のみ|限定)|営利(?:目的での使用|利用)(?:は|：|:|\s)*(?:禁止|不可|NG)|営利不可/i;
+const COMMERCIAL_ALLOWED_REGEX = /(?:商用利用|商業利用|営利利用)(?:可能|可(?!能)|OK|無料)(?!では(?:ありません|ない))|商用OK(?!では(?:ありません|ない))/i;
+const COMMERCIAL_INFO_REGEX = /商用利用について|商業利用について/i;
+const CREDIT_REQUIRED_REGEX = /クレジット(表記)?必須|表記が必要|クレジットを記載/i;
+const CREDIT_OPTIONAL_REGEX = /クレジット表記(は)?不要|クレジット不要|リンク不要|クレジット任意/i;
+const CREDIT_MENTION_REGEX = /クレジット表記/i;
 
 /** 음원 주소(<audio src>, <source src>, <a href="….mp3">)를 다섯 개까지. */
 function collectAudioLinks($: ReturnType<typeof loadHtml>, baseUrl: string): string[] {
@@ -312,12 +338,12 @@ function collectVocalClues(bodyText: string): string[] {
 /** 상업 이용 단서(금지·허용·안내 구분)와 잘 알려진 사이트의 조건. */
 function collectCommercialUseClues(bodyText: string, pageUrl: string): string[] {
   const clues: string[] = [];
-  const isProhibited = /商用(?:利用)?(?:は|：|:|\s)*(?:不可|禁止|NG|できません|出来ません)|商用利用可能では(?:ありません|ない)|非営利(?:のみ|限定)|非商用(?:のみ|限定)|営利(?:目的での使用|利用)(?:は|：|:|\s)*(?:禁止|不可)|営利不可/i.test(bodyText);
-  const isAllowed = /(?:商用利用|商業利用|営利利用)(?:可能|可(?!能)|OK|無料)(?!では(?:ありません|ない))|商用OK(?!では(?:ありません|ない))/i.test(bodyText);
+  const isProhibited = COMMERCIAL_PROHIBITED_REGEX.test(bodyText);
+  const isAllowed = COMMERCIAL_ALLOWED_REGEX.test(bodyText);
   if (isProhibited) clues.push(PROHIBITED_CLUE);
   if (isAllowed) {
     clues.push("상업적 이용 허용(商用利用OK) 명시");
-  } else if (!isProhibited && /商用利用について|商業利用について/i.test(bodyText)) {
+  } else if (!isProhibited && COMMERCIAL_INFO_REGEX.test(bodyText)) {
     clues.push("상업적 이용 안내 문구 발견(세부 조건 확인 필요)");
   }
 
@@ -340,13 +366,13 @@ function collectCommercialUseClues(bodyText: string, pageUrl: string): string[] 
 
 /** 크레딧 표기 단서. 필수와 불필요가 섞여 있으면 필수를 앞세운다. */
 function collectCreditClues(bodyText: string): string[] {
-  const required = /クレジット(表記)?必須|表記が必要|クレジットを記載/i.test(bodyText);
-  const optional = /クレジット表記(は)?不要|クレジット不要|リンク不要|クレジット任意/i.test(bodyText);
+  const required = CREDIT_REQUIRED_REGEX.test(bodyText);
+  const optional = CREDIT_OPTIONAL_REGEX.test(bodyText);
   if (required) {
     return [optional ? "크레딧 표기 필수(일부 예외/불필요 문구 혼재 — 상세 규약 확인)" : "크레딧 표기 필수"];
   }
   if (optional) return ["크레딧 표기 불필요(任意/不要)"];
-  return /クレジット表記/i.test(bodyText) ? ["크레딧 표기 관련 규약 있음"] : [];
+  return CREDIT_MENTION_REGEX.test(bodyText) ? ["크레딧 표기 관련 규약 있음"] : [];
 }
 
 function recommend(result: SiteInspectionResult): string {
@@ -410,11 +436,17 @@ export async function inspectBgmSite(targetUrl: string): Promise<SiteInspectionR
       result.recommendation = "곡 상세 페이지 URL을 입력하면 라이선스 및 크레딧 조건을 함께 분석할 수 있습니다.";
       return result;
     }
+    if (NON_HTML_CONTENT_TYPE_REGEX.test(contentType)) {
+      result.pageTitle = finalUrl;
+      result.summary = `비HTML 바이너리 리소스(${contentType})로 확인되어 HTML 분석을 건너뛰었습니다.`;
+      result.recommendation = "웹페이지(HTML) 형태의 곡 상세 페이지 또는 이용약관 URL을 입력하세요.";
+      return result;
+    }
 
     const html = decodeHtmlBuffer(response.data, contentType);
     const $ = loadHtml(html);
     $("script, style, noscript").remove();
-    result.pageTitle = $("title").text().trim() || $("h1").first().text().trim();
+    result.pageTitle = ($("title").first().text() || $("h1").first().text()).replace(WHITESPACE_REGEX, " ").trim();
 
     const bodyText = $("body").text();
     result.audioLinks = collectAudioLinks($, finalUrl);

@@ -78,6 +78,24 @@ test("decodeHtmlBuffer decodes UTF-8, Shift_JIS header, and EUC-JP meta charset"
   const eucjp = iconv.encode('<meta charset="euc-jp"><title>歌もの</title>', "euc-jp");
   assert.match(decodeHtmlBuffer(eucjp, "text/html"), /歌もの/);
 
+  const eucjpAlias = iconv.encode("<title>歌入り</title>", "euc-jp");
+  assert.equal(decodeHtmlBuffer(eucjpAlias, "text/html; charset=x-euc-jp"), "<title>歌入り</title>");
+
+  // ISO-2022-JP ("初音ミク" in JIS X 0208)
+  const isoBytes = Buffer.from([
+    ...Buffer.from("<title>", "ascii"),
+    0x1b, 0x24, 0x42, 0x3d, 0x69, 0x32, 0x3b, 0x25, 0x5f, 0x25, 0x2f, 0x1b, 0x28, 0x42,
+    ...Buffer.from("</title>", "ascii")
+  ]);
+  assert.equal(decodeHtmlBuffer(isoBytes, "text/html; charset=iso-2022-jp"), "<title>初音ミク</title>");
+  assert.equal(decodeHtmlBuffer(isoBytes, "text/html; charset=csiso2022jp"), "<title>初音ミク</title>");
+
+  // UTF-16LE / UTF-16BE BOM
+  const utf16le = Buffer.concat([Buffer.from([0xff, 0xfe]), iconv.encode("<title>初音ミク</title>", "utf-16le")]);
+  assert.equal(decodeHtmlBuffer(utf16le, "text/html"), "<title>初音ミク</title>");
+  const utf16be = Buffer.concat([Buffer.from([0xfe, 0xff]), iconv.encode("<title>初音ミク</title>", "utf-16be")]);
+  assert.equal(decodeHtmlBuffer(utf16be, "text/html"), "<title>初音ミク</title>");
+
   assert.equal(decodeHtmlBuffer(utf8, "text/html; charset=unknown-xyz"), "<title>初音ミク BGM</title>");
 });
 
@@ -173,6 +191,22 @@ test("반주만 있는 페이지를 보컬 곡이라 하지 않고, 상업 이�
     assert.match((await inspect("女性ボーカル 商用OK")).recommendation, /적합합니다/);
     const audioRes = await inspect('<a href="  https://example.jp/track.mp3#t=10  ">listen</a>');
     assert.deepEqual(audioRes.audioLinks, ["https://example.jp/track.mp3#t=10"]);
+
+    const svgTitleRes = await inspect('<svg><title>icon</title></svg>女性ボーカル');
+    assert.equal(svgTitleRes.pageTitle, "t");
+
+    const altProhibited = await inspect("女性ボーカル 商業利用不可");
+    assert.ok(altProhibited.commercialUseClues.some(c => c.includes("불가")));
+    assert.match(altProhibited.recommendation, /상업 이용 금지/);
+
+    axios.defaults.adapter = async config => ({
+      data: Buffer.from("%PDF-1.7 binary", "utf8"),
+      status: 200, statusText: "", headers: { "content-type": "application/pdf" }, config,
+      request: { res: { responseUrl: "https://example.jp/terms.pdf" } }
+    });
+    const pdfRes = await inspectBgmSite("https://example.jp/terms.pdf");
+    assert.match(pdfRes.summary, /비HTML 바이너리 리소스/);
+    assert.equal(pdfRes.isLikelyVocalBgm, false);
   } finally {
     axios.defaults.adapter = prevAdapter;
   }

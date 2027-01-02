@@ -83,3 +83,17 @@ test("script 안의 결과 없음 문구로 차단 화면을 놓치지 않고, �
   assert.ok(asked.some(u => u.includes("piapro.jp/search/audio/?kw=miku")));
   assert.ok(fw.results.some(x => x.url === "https://piapro.jp/t/ja9O"));
 });
+
+test("소문자·전각 bgm 접두어 중복을 막고 카드 키워드·OpenTracks 제목 점수에 NFKC를 적용한다", async () => {
+  serve({
+    yahoo: `<div class="sw-CardBase"><a href="https://example.jp/fw"><h3>Ｖｏｃａｌ ＢＧＭ</h3></a><p class="sw-Card__summary">free</p></div>`,
+    tracks: `<a href="/bgm/detail/1">普通の曲</a><a href="/bgm/detail/2">ＳＵＭＭＥＲ 歌</a>`
+  });
+  const r = await search("summer bgm");
+  const yahooUrl = new URL(asked.find(u => u.includes("yahoo")));
+  assert.equal(yahooUrl.searchParams.get("p"), "summer bgm");
+  const yahooItem = r.results.find(x => x.url === "https://example.jp/fw");
+  assert.ok(yahooItem?.vocalKeywordsMatched.includes("vocal"));
+  const firstDova = r.results.find(x => x.url.includes("opentracks.com/bgm/detail/"));
+  assert.equal(firstDova?.url, "https://opentracks.com/bgm/detail/2");
+});

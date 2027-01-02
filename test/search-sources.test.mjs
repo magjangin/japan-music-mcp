@@ -60,3 +60,15 @@ test("짧은 영문 태그 IA가 piano 같은 일반 영단어에 오탐 매칭�
   const r = await search("piano");
   assert.ok(!r.results.some(x => x.title.includes("D-Elf")));
 });
+
+test("보유 음원 폴더 경고가 있으면 warnings에도 알리고, excludeOwned가 false면 스캔하지 않는다", async () => {
+  serve();
+  const warned = await searchVocalBgmSitesWithMeta("경고 전달", 10, true, "\\\\server\\share\\blocked");
+  assert.match(warned.libraryScan?.warning || "", /차단/);
+  assert.ok(warned.warnings.some(w => w.includes("차단")));
+
+  const skipped = await searchVocalBgmSitesWithMeta("스캔 생략", 10, false, "\\\\server\\share\\blocked");
+  assert.equal(skipped.libraryScan?.scanned, false);
+  assert.equal(skipped.libraryScan?.warning, undefined);
+  assert.deepEqual(skipped.warnings, []);
+});

@@ -187,32 +187,38 @@ export function assertSafeRedirect(options: {
 
 function safeDnsLookup(
   hostname: string,
-  options: dns.LookupOptions,
+  options: dns.LookupOptions | number,
   callback: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void
 ): void {
   if (isPrivateOrLoopbackHost(hostname)) {
     callback(new Error(`로컬/사설 네트워크 주소는 검사할 수 없습니다: ${hostname}`), "");
     return;
   }
-  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
+  const opts: dns.LookupOptions = typeof options === "object" && options !== null
+    ? options
+    : { family: typeof options === "number" ? options : 0 };
+  const wantsAll = Boolean(opts.all);
+
+  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
     if (err) {
-      callback(err, "");
+      callback(err, wantsAll ? [] : "");
       return;
     }
-    if (!addresses || addresses.length === 0) {
-      callback(new Error(`호스트 DNS 해석 결과가 비어 있습니다: ${hostname}`), "");
+    const list = Array.isArray(addresses) ? addresses : [];
+    if (list.length === 0) {
+      callback(new Error(`호스트 DNS 해석 결과가 비어 있습니다: ${hostname}`), wantsAll ? [] : "");
       return;
     }
-    for (const entry of addresses) {
+    for (const entry of list) {
       if (isPrivateOrLoopbackHost(entry.address)) {
-        callback(new Error(`로컬/사설 IP로 해석되는 호스트는 차단됩니다: ${hostname} (${entry.address})`), "");
+        callback(new Error(`로컬/사설 IP로 해석되는 호스트는 차단됩니다: ${hostname} (${entry.address})`), wantsAll ? [] : "");
         return;
       }
     }
-    if (options.all) {
-      callback(null, addresses);
+    if (wantsAll) {
+      callback(null, list);
     } else {
-      callback(null, addresses[0].address, addresses[0].family);
+      callback(null, list[0].address, list[0].family);
     }
   });
 }

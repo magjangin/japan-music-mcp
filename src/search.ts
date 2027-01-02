@@ -106,6 +106,7 @@ async function searchYahooJapan(query: string, limit: number = 10): Promise<Sear
     signal: AbortSignal.timeout(10000),
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
+    maxBodyLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
     httpAgent: safeHttpAgent,
     httpsAgent: safeHttpsAgent,
@@ -187,6 +188,7 @@ async function searchPiapro(keyword: string, limit: number = 3): Promise<SearchS
     signal: AbortSignal.timeout(8000),
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
+    maxBodyLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
     httpAgent: safeHttpAgent,
     httpsAgent: safeHttpsAgent,
@@ -240,6 +242,7 @@ async function searchDova(keyword: string, limit: number = 3): Promise<SearchSit
     signal: AbortSignal.timeout(8000),
     maxRedirects: 5,
     maxContentLength: MAX_SEARCH_HTML_BYTES,
+    maxBodyLength: MAX_SEARCH_HTML_BYTES,
     responseType: "arraybuffer",
     httpAgent: safeHttpAgent,
     httpsAgent: safeHttpsAgent,
@@ -319,9 +322,12 @@ export async function searchVocalBgmSitesWithMeta(
       query: cleanQuery,
       preScannedIndex
     });
+    const combinedWarnings = libraryScan.warning
+      ? [...warnings, libraryScan.warning]
+      : warnings;
     return {
       results: kept.slice(0, cleanLimit),
-      warnings,
+      warnings: combinedWarnings,
       cached,
       libraryScan
     };

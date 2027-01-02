@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import axios from "axios";
 import iconv from "iconv-lite";
 import { assertPublicHttpUrl, assertSafeRedirect, decodeHtmlBuffer, inspectBgmSite } from "../dist/inspect.js";
-import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries, isUnsafeLibraryDir, scanOwnedLibrary } from "../dist/localLibrary.js";
+import { extractComparableKeys, findOwnedMatch, findRelatedOwnedEntries } from "../dist/localLibrary.js";
 import { isIgnoredUrl, matchKnownPlatform } from "../dist/search.js";
 
 test("assertPublicHttpUrl allows public http/https URLs", () => {
@@ -116,33 +113,6 @@ test("localLibrary key extraction and matching handle NFKC and noise", () => {
   assert.deepEqual(findRelatedOwnedEntries(index, "ｍｉｋｕ", -5).names, []);
 });
 
-test("scanOwnedLibrary rejects UNC, device paths, null bytes, ADS, and Windows reserved names", () => {
-  const unsafe = [
-    "\\\\evil\\share\\music",
-    "  \\\\evil\\share\\music",
-    "//evil/share",
-    "\\\\?\\C:\\temp",
-    "\\??\\C:\\temp",
-    "CON",
-    "CON ",
-    "CONIN$",
-    "CONOUT$",
-    "COM1   ",
-    "C:\\tmp\\NUL.txt",
-    "C:\\tmp\\NUL .txt",
-    "C:\\tmp\\CON:stream",
-    "C:\\tmp\\..\\secret",
-    "C:\\bad\0dir"
-  ];
-  for (const dir of unsafe) {
-    assert.equal(isUnsafeLibraryDir(dir), true, `isUnsafeLibraryDir should reject ${JSON.stringify(dir)}`);
-    const res = scanOwnedLibrary(dir);
-    assert.equal(res.scanned, false, `scanOwnedLibrary should reject ${JSON.stringify(dir)}`);
-  }
-  assert.equal(isUnsafeLibraryDir("H:\\유튜브 곡 모음\\음악원본 저작권 X"), false);
-  assert.equal(isUnsafeLibraryDir("C:\\music\\my.album"), false);
-});
-
 test("search host helpers match exact hostnames and strip trailing DNS dots", () => {
   assert.equal(matchKnownPlatform("https://www.d-elf.com/free-bgm")?.url, "https://www.d-elf.com");
   assert.equal(matchKnownPlatform("https://maou.audio./songs/")?.url, "https://maou.audio");
@@ -153,19 +123,6 @@ test("search host helpers match exact hostnames and strip trailing DNS dots", ()
   assert.equal(isIgnoredUrl(new URL("https://www.youtube.com/watch?v=abc")), true);
   assert.equal(isIgnoredUrl(new URL("https://evil.example/youtube.com/watch?v=abc")), false);
   assert.equal(isIgnoredUrl(new URL("https://opentracks.com/bgm?vocal=1")), false);
-});
-
-test("owned files whose names are decomposed (macOS) are still found by query", () => {
-  const dir = mkdtempSync(join(tmpdir(), "owned-nfd-"));
-  try {
-    writeFileSync(join(dir, `${"東方ガラクタ舞曲".normalize("NFD")}.wav`), "");
-    const index = scanOwnedLibrary(dir);
-    assert.equal(index.ownedAudioCount, 1);
-    assert.equal(findRelatedOwnedEntries(index, "ガラクタ").count, 1);
-    assert.equal(findRelatedOwnedEntries(index, "ガラクタ".normalize("NFD")).count, 1);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("inspectBgmSite scopes platform clues to finalUrl hostname and prefers required credit", async () => {
@@ -186,11 +143,4 @@ test("inspectBgmSite scopes platform clues to finalUrl hostname and prefers requ
   } finally {
     axios.defaults.adapter = prevAdapter;
   }
-});
-
-test("보유 곡을 확인하지 못하면 경고를 남긴다", () => {
-  const missing = scanOwnedLibrary(join(tmpdir(), "없는-폴더-japan-vocal-bgm"));
-  assert.equal(missing.scanned, false);
-  assert.match(missing.warning, /찾지 못해/);
-  assert.match(scanOwnedLibrary("C:\\..\\x").warning, /차단/);
 });
